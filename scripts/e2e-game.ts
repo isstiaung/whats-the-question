@@ -11,6 +11,12 @@ import { GameError } from "../src/lib/db";
 import { exportQuizSql } from "../src/lib/publish";
 import { DEFAULT_SETTINGS, MUSIC_MAX_BYTES, resolveSettings } from "../src/lib/settings";
 import { deleteThemeMusic, getSettings, getThemeMusic, putThemeMusic, saveSettings } from "../src/lib/settings-store";
+import { issueToken, verifyToken } from "../src/lib/auth";
+import * as auth from "../src/lib/auth-store";
+
+// Auth reads these from process.env (wrangler secrets in production).
+process.env.HOST_PASSWORD = "e2e-host-password";
+process.env.PLAYER_PASSWORD = "e2e-player-password";
 
 let passed = 0;
 const failures: string[] = [];
@@ -318,6 +324,69 @@ async function main() {
   await game.exitToLobby(db);
   check("exitToLobby detaches", (await game.getFollowedRunId(db)) === null);
   check("board idles with no run", (await pollBoard(db)).run === null);
+
+  // ---------- auth: signed sessions ----------
+  const key = await auth.getSigningKey(db);
+  check("signing key is generated once and stable", key.length === 64 && (await auth.getSigningKey(db)) === key);
+  for (const role of ["host", "player", "screen"] as const) {
+    check(`${role} token verifies as ${role}`, (await verifyToken(key, await issueToken(key, role))) === role);
+  }
+  const hostToken = await issueToken(key, "host");
+  const [, issued, sig] = hostToken.split(".");
+  check("role swap rejected", (await verifyToken(key, `player.${issued}.${sig}`)) === null);
+  check("tampered signature rejected", (await verifyToken(key, `${hostToken.slice(0, -2)}xx`)) === null);
+  check("garbage rejected", (await verifyToken(key, "host")) === null && (await verifyToken(key, undefined)) === null);
+  const ninetyOneDays = Date.now() - 91 * 24 * 3600 * 1000;
+  check("expired token rejected", (await verifyToken(key, await issueToken(key, "player", ninetyOneDays))) === null);
+  process.env.HOST_PASSWORD = "e2e-host-password-rotated";
+  check("changing HOST_PASSWORD signs out hosts", (await verifyToken(key, hostToken)) === null);
+  const playerToken = await issueToken(key, "player");
+  check("…but not players", (await verifyToken(key, playerToken)) === "player");
+  process.env.HOST_PASSWORD = "e2e-host-password";
+  const newKey = await auth.rotateSigningKey(db);
+  check("sign-out-all invalidates every token", newKey !== key && (await verifyToken(newKey, playerToken)) === null);
+  check("old cookie fails through resolveRole too", (await auth.resolveRole(db, playerToken)) === null);
+
+  // ---------- auth: what the unlock field accepts ----------
+  check("host password → host", (await auth.authenticate(db, "e2e-host-password")) === "host");
+  check("player password → player", (await auth.authenticate(db, " e2e-player-password ")) === "player");
+  check("wrong password → nothing", (await auth.authenticate(db, "e2e-host-passwor")) === null);
+  const joinRun = await game.startRun(db, "harry-potter", "join test");
+  const joinCode = (await auth.getJoinCode(db))!;
+  check("starting a game sets a 6-char join code", /^[A-HJ-NP-Z2-9]{6}$/.test(joinCode), joinCode);
+  check("join code → player (case/spacing-insensitive)", (await auth.authenticate(db, `${joinCode.slice(0, 3).toLowerCase()} ${joinCode.slice(3)}`)) === "player");
+  check("board payload carries the join code while live", (await pollBoard(db)).joinCode === joinCode);
+  check("players never get the join code", !("joinCode" in (await pollPlay(db, null))));
+  const rotated = await auth.rotateJoinCode(db);
+  check("rotated join code replaces the old one", rotated !== joinCode && (await auth.authenticate(db, joinCode)) === null);
+
+  await game.setJoinOverlay(db, true);
+  check("host can put the join QR full screen", (await pollBoard(db)).joinOverlay === true);
+  const anyClue = (await pollBoard(db)).categories[0].clues[0].id;
+  await game.selectClue(db, joinRun, anyClue);
+  check("picking a clue clears the join overlay", (await pollBoard(db)).joinOverlay === false);
+  await game.endGame(db, joinRun);
+  check("no join code once the game is over", (await pollBoard(db)).joinCode === null);
+  await game.exitToLobby(db);
+
+  const pairing = await auth.createPairCode(db);
+  check("pairing code → screen", (await auth.authenticate(db, pairing.code)) === "screen");
+  check("pairing code is single-use", (await auth.authenticate(db, pairing.code)) === null);
+  const stale = await auth.createPairCode(db, Date.now() - auth.PAIR_CODE_TTL_MS - 1000);
+  check("expired pairing code rejected", (await auth.authenticate(db, stale.code)) === null);
+
+  // ---------- auth: rate limiting ----------
+  const ip = "203.0.113.7";
+  for (let i = 0; i < auth.RATE_MAX_FAILURES - 1; i++) await auth.recordFailure(db, ip);
+  check("under the limit: not blocked", (await auth.retryAfterMs(db, ip)) === 0);
+  await auth.recordFailure(db, ip);
+  const wait = await auth.retryAfterMs(db, ip);
+  check("at the limit: blocked for the rest of the window", wait > 0 && wait <= auth.RATE_WINDOW_MS, wait);
+  check("other IPs unaffected", (await auth.retryAfterMs(db, "198.51.100.1")) === 0);
+  check("block lifts after the window", (await auth.retryAfterMs(db, ip, Date.now() + auth.RATE_WINDOW_MS + 1)) === 0);
+  await auth.recordFailure(db, ip, Date.now() + auth.RATE_WINDOW_MS + 1);
+  check("a new window starts counting from 1", (await auth.retryAfterMs(db, ip, Date.now() + auth.RATE_WINDOW_MS + 2)) === 0);
+  await auth.clearFailures(db, ip);
 
   // ---------- settings ----------
   const fresh = await getSettings(db);

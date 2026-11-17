@@ -27,6 +27,8 @@ export function useBoardData() {
     data,
     run,
     quiz: data?.quiz ?? null,
+    joinCode: data?.joinCode ?? null,
+    joinOverlay: data?.joinOverlay ?? false,
     theme: data?.quiz?.theme ?? DEFAULT_THEME,
     categories: data?.categories ?? [],
     players: data?.players ?? [],

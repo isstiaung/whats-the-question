@@ -5,7 +5,7 @@ import type { CSSProperties } from "react";
 import { useSettings, useThemeVars } from "@/providers/SettingsProvider";
 import { roundLabel } from "@/lib/settings";
 import { useBoardData } from "@/hooks/useBoardData";
-import { TVBoardGrid } from "@/components/board";
+import { JoinQr, TVBoardGrid } from "@/components/board";
 import type { ActiveCluePublic, PlayerPublic, ResultRow } from "@/lib/types";
 
 function formatScore(n: number): string {
@@ -21,6 +21,8 @@ export default function BoardPage() {
   const {
     theme,
     quiz,
+    joinCode,
+    joinOverlay,
     hasRun,
     activeRound,
     phase,
@@ -41,6 +43,8 @@ export default function BoardPage() {
   } = useBoardData();
 
   const [showScoreOverlay, setShowScoreOverlay] = useState(false);
+  // Click the small QR on the TV (if it has a pointer) to enlarge it locally.
+  const [joinExpanded, setJoinExpanded] = useState(false);
 
   // The current round's board color, resolved from the theme vars below.
   const roundColor =
@@ -95,7 +99,14 @@ export default function BoardPage() {
             <>
               <BoardHeader quizTitle={theme.title} roundName={roundName} />
               <div className="flex-1 min-h-0">
-                <TVBoardGrid categories={categories} />
+                {joinCode && players.length === 0 ? (
+                  // Nobody's in yet: the board is the lobby.
+                  <div className="h-full flex items-center justify-center p-6">
+                    <JoinQr code={joinCode} size={300} />
+                  </div>
+                ) : (
+                  <TVBoardGrid categories={categories} />
+                )}
               </div>
             </>
           )
@@ -114,6 +125,16 @@ export default function BoardPage() {
         ) : null}
       </div>
 
+      {/* Full-screen join QR: host toggle (BOARD phase only, so it never covers a question) or a local click. */}
+      {joinCode && ((joinOverlay && isBoardPhase) || joinExpanded) && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stage/95 p-8"
+          onClick={() => setJoinExpanded(false)}
+        >
+          <JoinQr code={joinCode} size={360} />
+        </div>
+      )}
+
       {/* Score Overlay */}
       {showScoreOverlay && (
         <ScoreOverlay players={players} onClose={() => setShowScoreOverlay(false)} />
@@ -124,6 +145,8 @@ export default function BoardPage() {
         players={players}
         roundName={roundName}
         phase={phase}
+        joinCode={players.length > 0 ? joinCode : null}
+        onExpandJoin={() => setJoinExpanded(true)}
         onToggle={() => setShowScoreOverlay((v) => !v)}
       />
     </div>
@@ -429,11 +452,16 @@ function ScoreBar({
   players,
   roundName,
   phase,
+  joinCode,
+  onExpandJoin,
   onToggle,
 }: {
   players: PlayerPublic[];
   roundName: string;
   phase: string | null;
+  /** Late joiners: small QR + code while the game is live. */
+  joinCode: string | null;
+  onExpandJoin: () => void;
   onToggle: () => void;
 }) {
   return (
@@ -441,6 +469,19 @@ function ScoreBar({
       onClick={onToggle}
       className="bg-black/60 border-t border-white/10 px-6 py-3 flex items-center justify-between cursor-pointer hover:bg-black/70 transition-colors"
     >
+      {joinCode && (
+        <button
+          type="button"
+          title="Show the join QR full screen"
+          onClick={(e) => {
+            e.stopPropagation(); // the bar itself toggles the score overlay
+            onExpandJoin();
+          }}
+          className="mr-6 shrink-0 border-r border-white/10 pr-6 text-left"
+        >
+          <JoinQr code={joinCode} size={64} compact />
+        </button>
+      )}
       <div className="flex items-center gap-6 flex-1 overflow-x-auto">
         {players.map((player) => (
           <div key={player.id} className="flex items-center gap-2 shrink-0">

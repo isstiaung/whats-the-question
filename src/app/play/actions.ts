@@ -2,12 +2,12 @@
 
 import { getDb, GameError } from "@/lib/db";
 import * as game from "@/lib/game";
-import { requireAuth } from "@/lib/server-auth";
+import { requirePlayer } from "@/lib/server-auth";
 import type { ActionResult } from "@/lib/types";
 
 async function wrap<T extends object>(fn: (db: D1Database) => Promise<T | void>): Promise<ActionResult<T>> {
   try {
-    await requireAuth();
+    await requirePlayer();
     const db = await getDb();
     const value = await fn(db);
     return { ok: true, ...((value ?? {}) as T) };
