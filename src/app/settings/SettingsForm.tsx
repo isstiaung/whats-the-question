@@ -12,7 +12,7 @@ import {
   type PublicSettings,
   type UiTheme,
 } from "@/lib/settings";
-import { saveSettings } from "./actions";
+import { createPairCode, saveSettings, signOutAllDevices } from "./actions";
 
 const CARD = "rounded-xl border border-line bg-panel p-5 sm:p-6";
 const EYEBROW = "font-mono text-[11px] uppercase tracking-[0.25em] text-slate-400";
@@ -187,6 +187,8 @@ export function SettingsForm({ initial }: { initial: PublicSettings }) {
         onChange={(music) => update({ music: { ...draft.music, ...music } })}
       />
 
+      <DevicesSection />
+
       <div className="fixed inset-x-0 bottom-0 border-t border-line bg-stage/90 backdrop-blur">
         <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-3 px-4 py-3 sm:px-6">
           <button
@@ -353,6 +355,100 @@ function MusicSection({
           />
         </label>
       </div>
+    </Section>
+  );
+}
+
+function DevicesSection() {
+  const [pair, setPair] = useState<{ code: string; expiresAt: number } | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [armed, setArmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Tick the pairing countdown once a second while a code is showing.
+  useEffect(() => {
+    if (!pair) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [pair]);
+  const secondsLeft = pair ? Math.max(0, Math.round((pair.expiresAt - now) / 1000)) : 0;
+
+  const makePairCode = async () => {
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    const res = await createPairCode();
+    setBusy(false);
+    if (!res.ok) return setError(res.error);
+    setPair({ code: res.code, expiresAt: res.expiresAt });
+    setNow(Date.now());
+  };
+
+  const signOutAll = async () => {
+    if (!armed) return setArmed(true);
+    setArmed(false);
+    setError(null);
+    setBusy(true);
+    const res = await signOutAllDevices();
+    setBusy(false);
+    if (!res.ok) return setError(res.error);
+    setPair(null);
+    setNotice("Done. Every phone and TV is signed out (this browser stays in). Phones rejoin with the code on the TV; the TV needs a new pairing code.");
+  };
+
+  return (
+    <Section
+      title="Devices"
+      description="Phones join by scanning the QR code on the TV during a game, so there's no password to read out. Pair the TV so it can only show the board."
+    >
+      <div className="rounded-lg border border-line bg-black/30 p-4">
+        <p className="font-semibold text-white">Pair a TV</p>
+        <p className="mt-1 text-sm text-slate-400">
+          On the TV, open this site and type the code on the unlock screen. It can be used once, within 10 minutes. The
+          TV can then show the board but can&apos;t reach the controls or Settings.
+        </p>
+        {pair && secondsLeft > 0 ? (
+          <div className="mt-4 flex flex-wrap items-center gap-4">
+            <p className="font-mono text-4xl font-bold tracking-[0.3em] text-[var(--jq-accent)]">
+              {pair.code.slice(0, 3)} {pair.code.slice(3)}
+            </p>
+            <p className="text-sm text-slate-400">
+              Expires in {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, "0")}
+            </p>
+            <button type="button" className={BUTTON} onClick={makePairCode} disabled={busy}>
+              New code
+            </button>
+          </div>
+        ) : (
+          <button type="button" className={`${BUTTON} mt-4`} onClick={makePairCode} disabled={busy}>
+            {pair ? "That code expired. Get a new one" : "Get a pairing code"}
+          </button>
+        )}
+      </div>
+
+      <div className="mt-4 rounded-lg border border-red-900/60 bg-red-950/20 p-4">
+        <p className="font-semibold text-white">Sign out all devices</p>
+        <p className="mt-1 text-sm text-slate-400">
+          Signs out every phone, TV and host browser except this one. Use it if a phone was lost or the password was
+          shared too widely. To change the host password itself, update the HOST_PASSWORD secret.
+        </p>
+        <button
+          type="button"
+          onClick={signOutAll}
+          onBlur={() => setArmed(false)}
+          disabled={busy}
+          className={`mt-4 rounded-lg border px-4 py-2 text-sm font-semibold transition disabled:opacity-50 ${
+            armed ? "border-red-500 bg-red-600 text-white" : "border-red-700 text-red-300 hover:bg-red-900/40"
+          }`}
+        >
+          {armed ? "Sure? Sign everyone out" : "Sign out all devices"}
+        </button>
+      </div>
+      <p role="status" className="mt-3 text-sm">
+        {error ? <span className="text-red-400">{error}</span> : notice ? <span className="text-green-300">{notice}</span> : null}
+      </p>
     </Section>
   );
 }

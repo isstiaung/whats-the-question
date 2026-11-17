@@ -1,17 +1,17 @@
-// Shared-password gate with two roles. HOST_PASSWORD unlocks everything;
-// PLAYER_PASSWORD confines the device to /play. The cookie holds
-// SHA-256("jeopardy-gate::" + password), so the raw password never sits on
-// devices, the hash itself encodes the role, and rotating a secret invalidates
-// that role's cookies at once.
+// Session tokens. Edge-safe (Web Crypto + process.env only) — bundled into middleware.
 //
-// Secret sources: `wrangler secret put HOST_PASSWORD` / `PLAYER_PASSWORD` in
-// production (nodejs_compat exposes them on process.env), `.env` for local dev.
-// Edge-safe: Web Crypto + process.env only — this file is bundled into middleware.
+// Roles: "host" (everything), "player" (/play), "screen" (the TV: /board only).
+// Cookie value: `<role>.<issuedAtSeconds>.<base64url HMAC-SHA256>`.
+// The HMAC key is a random secret kept in D1 (AuthState.signingKey), so a leaked
+// cookie reveals nothing about any password and can't be brute-forced offline.
+// Host tokens also sign over HOST_PASSWORD, so changing it signs out host devices;
+// replacing the signing key signs out everyone.
 
 export const AUTH_COOKIE = "jq_auth";
 export const AUTH_MAX_AGE = 60 * 60 * 24 * 90; // 90 days
 
-export type Role = "host" | "player";
+export type Role = "host" | "player" | "screen";
+const ROLES: readonly Role[] = ["host", "player", "screen"];
 
 function readSecret(name: string): string | null {
   const value = typeof process !== "undefined" ? process.env[name] : undefined;
@@ -26,30 +26,61 @@ export function getPlayerPassword(): string | null {
   return readSecret("PLAYER_PASSWORD");
 }
 
-const tokenMemo = new Map<string, string>();
+const encoder = new TextEncoder();
 
-export async function computeAuthToken(password: string): Promise<string> {
-  const memoized = tokenMemo.get(password);
-  if (memoized) return memoized;
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`jeopardy-gate::${password}`));
-  const token = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-  tokenMemo.set(password, token);
-  return token;
+function base64url(bytes: ArrayBuffer): string {
+  let bin = "";
+  for (const b of new Uint8Array(bytes)) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-// Constant-time comparison of two 64-char hex digests.
-function digestsMatch(a: string, b: string): boolean {
+const keyCache = new Map<string, Promise<CryptoKey>>();
+function hmacKey(signingKey: string): Promise<CryptoKey> {
+  let key = keyCache.get(signingKey);
+  if (!key) {
+    key = crypto.subtle.importKey("raw", encoder.encode(signingKey), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    keyCache.set(signingKey, key);
+  }
+  return key;
+}
+
+async function signature(signingKey: string, role: Role, issuedAt: number): Promise<string> {
+  // Host tokens bind to the current HOST_PASSWORD (it never leaves the server:
+  // without the signing key this reveals nothing).
+  const binding = role === "host" ? (getHostPassword() ?? "") : "";
+  const mac = await crypto.subtle.sign("HMAC", await hmacKey(signingKey), encoder.encode(`${role}.${issuedAt}|${binding}`));
+  return base64url(mac);
+}
+
+export async function issueToken(signingKey: string, role: Role, now = Date.now()): Promise<string> {
+  const issuedAt = Math.floor(now / 1000);
+  return `${role}.${issuedAt}.${await signature(signingKey, role, issuedAt)}`;
+}
+
+/** Constant-time string comparison (lengths are not secret here). */
+export function safeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
   let diff = 0;
-  for (let i = 0; i < 64; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
 }
 
-/** Maps the auth cookie back to a role. Host wins if the two secrets are (mis)configured equal. */
-export async function resolveRole(cookieValue: string | undefined): Promise<Role | null> {
-  if (!cookieValue || cookieValue.length !== 64) return null;
-  const host = getHostPassword();
-  if (host && digestsMatch(cookieValue, await computeAuthToken(host))) return "host";
-  const player = getPlayerPassword();
-  if (player && digestsMatch(cookieValue, await computeAuthToken(player))) return "player";
-  return null;
+/** Verifies a cookie value; returns its role, or null if missing/forged/expired. */
+export async function verifyToken(signingKey: string, token: string | undefined, now = Date.now()): Promise<Role | null> {
+  if (!token) return null;
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const [role, issuedRaw, sig] = parts;
+  if (!ROLES.includes(role as Role)) return null;
+  const issuedAt = Number(issuedRaw);
+  if (!Number.isInteger(issuedAt)) return null;
+  const ageSeconds = now / 1000 - issuedAt;
+  if (ageSeconds < -300 || ageSeconds > AUTH_MAX_AGE) return null;
+  if (role === "host" && !getHostPassword()) return null;
+  return safeEqual(sig, await signature(signingKey, role as Role, issuedAt)) ? (role as Role) : null;
+}
+
+/** Normalizes a typed code: uppercase, no spaces/dashes. */
+export function normalizeCode(input: string): string {
+  return input.toUpperCase().replace(/[\s-]/g, "");
 }

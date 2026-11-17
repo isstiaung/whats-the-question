@@ -7,6 +7,7 @@
 //   - wagers live in the Wager table and are the stake for DD/Final clues
 import { GameError, isConstraintViolation, isUniqueViolation } from "./db";
 import { resolveRules } from "./theme";
+import { rotateJoinCode } from "./auth-store";
 import type { Phase, QuizRules, RoundKey, Verdict } from "./types";
 
 export type RunRow = {
@@ -130,6 +131,8 @@ export async function startRun(db: D1Database, quizId: string, label?: string): 
   if (!claim.meta.changes) {
     throw new GameError("Another game is already running — end it or exit to lobby first");
   }
+  // Fresh phone join code per game; phones that already joined stay signed in.
+  await rotateJoinCode(db);
   return insert.meta.last_row_id;
 }
 
@@ -183,6 +186,7 @@ export async function selectClue(db: D1Database, runId: number, clueId: string):
     .first();
   if (played) throw new GameError("This clue has already been played");
   await transition(db, runId, "BOARD", isWagerClue(clue) ? "WAGERING" : "QUESTION", { activeClueId: clueId });
+  await setJoinOverlay(db, false); // never let the join QR cover a question
 }
 
 export async function startFinalJeopardy(db: D1Database, runId: number): Promise<void> {
@@ -203,6 +207,7 @@ export async function startFinalJeopardy(db: D1Database, runId: number): Promise
     .first();
   if (played) throw new GameError("Final Jeopardy has already been played — end the game");
   await transition(db, runId, "BOARD", "WAGERING", { activeClueId: finalClue.id });
+  await setJoinOverlay(db, false);
 }
 
 export async function revealQuestion(db: D1Database, runId: number): Promise<void> {
@@ -384,6 +389,11 @@ export async function setDailyDoubles(db: D1Database, quizId: string, enabled: b
   if (!quiz) throw new GameError("Quiz not found");
   const rules: QuizRules = { ...resolveRules(quiz.rules), dailyDoubles: enabled };
   await db.prepare("UPDATE Quiz SET rules = ?, updatedAt = ? WHERE id = ?").bind(JSON.stringify(rules), now(), quizId).run();
+}
+
+/** Host toggle: full-screen join QR on the TV (shown during BOARD; cleared when a clue is picked). */
+export async function setJoinOverlay(db: D1Database, show: boolean): Promise<void> {
+  await db.prepare("UPDATE AppState SET joinOverlay = ? WHERE id = 1").bind(show ? 1 : 0).run();
 }
 
 export async function adjustScore(db: D1Database, runId: number, playerId: number, delta: number): Promise<void> {

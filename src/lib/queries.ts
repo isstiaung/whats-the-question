@@ -129,6 +129,8 @@ const EMPTY_BOARD: BoardPayload = {
   players: [],
   answeredCount: 0,
   results: null,
+  joinCode: null,
+  joinOverlay: false,
 };
 
 async function buildShared(db: D1Database) {
@@ -168,8 +170,9 @@ async function buildShared(db: D1Database) {
       )
       .bind(run.id, run.activeClueId ?? "__none__"),
     db.prepare("SELECT COUNT(*) AS n FROM Wager WHERE runId = ?1 AND clueId = ?2").bind(run.id, run.activeClueId ?? "__none__"),
+    db.prepare("SELECT a.joinCode, s.joinOverlay FROM AuthState a, AppState s WHERE a.id = 1 AND s.id = 1"),
   ];
-  const [cellsRes, playersRes, clueRes, subsRes, wagerCountRes] = await db.batch(statements);
+  const [cellsRes, playersRes, clueRes, subsRes, wagerCountRes, authRes] = await db.batch(statements);
 
   const rules = resolveRules(quiz.rules);
   const categories = boardRound ? groupCategories(cellsRes.results as Parameters<typeof groupCategories>[0], rules) : [];
@@ -180,8 +183,12 @@ async function buildShared(db: D1Database) {
     isCorrect: s.isCorrect === null ? null : !!s.isCorrect,
   }));
   const wagerCount = (wagerCountRes.results[0] as { n: number } | undefined)?.n ?? 0;
+  // Joining only makes sense while the game is live.
+  const joinRow = authRes.results[0] as { joinCode: string | null; joinOverlay: number } | undefined;
+  const joinCode = run.status === "ACTIVE" ? (joinRow?.joinCode ?? null) : null;
+  const joinOverlay = !!joinCode && !!joinRow?.joinOverlay;
 
-  return { run, quiz, rules, categories, players, clueRow, submissions, wagerCount };
+  return { run, quiz, rules, categories, players, clueRow, submissions, wagerCount, joinCode, joinOverlay };
 }
 
 function resultsFromSubmissions(submissions: HostSubmission[]): ResultRow[] {
@@ -199,7 +206,7 @@ function resultsFromSubmissions(submissions: HostSubmission[]): ResultRow[] {
 export async function pollBoard(db: D1Database): Promise<BoardPayload> {
   const shared = await buildShared(db);
   if (!shared) return EMPTY_BOARD;
-  const { run, quiz, rules, categories, players, clueRow, submissions } = shared;
+  const { run, quiz, rules, categories, players, clueRow, submissions, joinCode, joinOverlay } = shared;
   const isResult = run.phase === "RESULT";
   return {
     run: toRunPublic(run),
@@ -210,6 +217,8 @@ export async function pollBoard(db: D1Database): Promise<BoardPayload> {
     players,
     answeredCount: submissions.filter((s) => s.status !== "NO_ANSWER").length,
     results: isResult ? resultsFromSubmissions(submissions) : null,
+    joinCode,
+    joinOverlay,
   };
 }
 
@@ -255,7 +264,7 @@ export async function pollHost(db: D1Database): Promise<HostPayload> {
   if (!shared) {
     return { ...EMPTY_BOARD, activeClueFull: null, submissions: [], wagerCount: 0, unplayedCount: 0, lobby: await buildLobby(db) };
   }
-  const { run, quiz, rules, categories, players, clueRow, submissions, wagerCount } = shared;
+  const { run, quiz, rules, categories, players, clueRow, submissions, wagerCount, joinCode, joinOverlay } = shared;
   const isResult = run.phase === "RESULT";
   // The host may be playing too: the answer arrives only once submissions are
   // locked, and a Daily Double / Final question stays hidden during WAGERING.
@@ -282,6 +291,8 @@ export async function pollHost(db: D1Database): Promise<HostPayload> {
     players,
     answeredCount: submissions.filter((s) => s.status !== "NO_ANSWER").length,
     results: isResult ? resultsFromSubmissions(submissions) : null,
+    joinCode,
+    joinOverlay,
     // A playing host must not read other players' answers while still answering.
     submissions: answerVisible ? submissions : submissions.map((s) => ({ ...s, answerText: null })),
     wagerCount,

@@ -3,6 +3,7 @@
 import { getDb, GameError } from "@/lib/db";
 import * as game from "@/lib/game";
 import { requireHost } from "@/lib/server-auth";
+import { rotateJoinCode } from "@/lib/auth-store";
 import type { ActionResult, RoundKey, Verdict } from "@/lib/types";
 
 async function wrap<T extends object>(fn: (db: D1Database) => Promise<T | void>): Promise<ActionResult<T>> {
@@ -72,4 +73,14 @@ export async function adjustScore(runId: number, playerId: number, delta: number
 
 export async function setDailyDoubles(quizId: string, enabled: boolean): Promise<ActionResult> {
   return wrap((db) => game.setDailyDoubles(db, quizId, enabled));
+}
+
+/** New phone join code (the TV's QR updates on its next poll). Phones already in stay signed in. */
+export async function newJoinCode(): Promise<ActionResult<{ joinCode: string }>> {
+  return wrap(async (db) => ({ joinCode: await rotateJoinCode(db) }));
+}
+
+/** Show/hide the full-screen join QR on the TV. */
+export async function setJoinOverlay(show: boolean): Promise<ActionResult> {
+  return wrap((db) => game.setJoinOverlay(db, show));
 }

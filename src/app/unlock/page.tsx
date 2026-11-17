@@ -21,8 +21,14 @@ function sameOriginPath(from: string | undefined): string {
   }
 }
 
-export default async function UnlockPage({ searchParams }: { searchParams: Promise<{ from?: string }> }) {
-  const { from } = await searchParams;
+/** Messages for /join redirects (?notice=…). */
+const NOTICES: Record<string, string> = {
+  "bad-code": "That join code didn't work. It changes every game, so type the one on the TV.",
+  "too-many": "Too many wrong tries from this network. Wait a few minutes and try again.",
+};
+
+export default async function UnlockPage({ searchParams }: { searchParams: Promise<{ from?: string; notice?: string }> }) {
+  const { from, notice } = await searchParams;
   const target = sameOriginPath(from);
   const { appName } = await getSettings(await getDb());
   return (
@@ -33,8 +39,8 @@ export default async function UnlockPage({ searchParams }: { searchParams: Promi
         </div>
         <p className="font-mono text-[11px] uppercase tracking-[0.25em] text-slate-400">Stage door</p>
         <h1 className="font-display mt-2 text-3xl uppercase text-[var(--jq-accent)]">{appName}</h1>
-        <p className="font-clue mb-6 mt-2 text-sm italic text-slate-300">Password, please.</p>
-        <UnlockForm target={target} />
+        <p className="font-clue mb-6 mt-2 text-sm italic text-slate-300">Password, or the code on the TV.</p>
+        <UnlockForm target={target} initialError={(notice && NOTICES[notice]) || null} />
       </div>
     </div>
   );

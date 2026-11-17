@@ -6,7 +6,7 @@ answers every clue, and the host rules on close-enough answers. New quizzes are
 written by Claude in a built-in Studio.
 
 - **TV** (`/board`): the clue board, questions, reveals, and a podium at the end
-- **Phones** (`/play`): join with a name, wager, type answers, see your score
+- **Phones** (`/play`): scan the QR code on the TV, pick a name, wager, type answers, see your score
 - **Host** (`/host`): pick clues, lock answers, judge, adjust scores, run the night
 - **Settings** (`/settings`): the app name, round names, colors, theme music and default rules
 - **Studio** (`/studio`, on your own machine): describe a quiz, Claude writes all 61 clues, you review and publish
@@ -47,8 +47,10 @@ npm run db:seed:local       # load the three sample quizzes
 npm run dev                 # http://localhost:3000
 ```
 
-Open `/host` to start a game, `/board` on the TV and `/play` on phones. To
-join from phones on your Wi-Fi, use `http://<your-computer's-LAN-IP>:3000`.
+Open `/host` to start a game and `/board` on the TV, then scan the QR code on
+the TV with your phone. For phones on your Wi-Fi, open the TV page at
+`http://<your-computer's-LAN-IP>:3000/board` so the QR code points somewhere
+phones can reach.
 
 ## Deploy to Cloudflare (free plan)
 
@@ -56,8 +58,8 @@ join from phones on your Wi-Fi, use `http://<your-computer's-LAN-IP>:3000`.
 2. `npm run deploy`. On the first deploy, Wrangler creates a D1 database named
    `jeopardy-db` in your account and binds it. No IDs to copy: `wrangler.jsonc`
    refers to the database by name only.
-3. Passwords: `npx wrangler secret put HOST_PASSWORD`, then the same for
-   `PLAYER_PASSWORD`.
+3. Password: `npx wrangler secret put HOST_PASSWORD` (optionally
+   `PLAYER_PASSWORD` too; phones normally join by QR code).
 4. Schema and sample quizzes:
 
    ```bash
@@ -81,20 +83,36 @@ The free plan allows 100k requests a day. A TV, the host and 8 phones come to
 about 24k an hour, so a 2–3 hour game night fits. Close screens you aren't
 using; phones keep polling until they're closed.
 
-## Passwords
+## Signing in
 
-There's one unlock screen and two shared passwords. The cookie lasts 90 days.
+One unlock screen takes either a password or a code. Sessions are signed
+cookies that last 90 days.
 
-- **`HOST_PASSWORD`** gives full access: TV, host, Settings, and Studio in dev.
-- **`PLAYER_PASSWORD`** gives a phone access to `/play` only. Every other page
-  sends it back there.
+| Device | How it gets in | What it can reach |
+| --- | --- | --- |
+| **Host** | `HOST_PASSWORD` | Everything: TV, host controls, Settings, Studio (in dev) |
+| **Phones** | Scan the QR code on the TV (or type its 6-character code), or `PLAYER_PASSWORD` | `/play` only |
+| **TV** | A one-time pairing code from **Settings → Devices** (or the host password) | `/board` only |
 
-Rotating a password logs out that role's devices. If `HOST_PASSWORD` isn't
-set, the app stays locked and says so.
+- **Joining a game:** while a game is live, the TV shows a QR code and the host
+  screen shows the same code. A new code is made for every game, and the host
+  can make another at any time. Phones that already joined stay in. **Show on
+  TV** puts the QR full screen for latecomers and hides it when the next clue is
+  picked.
+- **Pairing the TV:** **Settings → Devices → Get a pairing code**, then type it
+  on the TV's unlock screen. It works once, within 10 minutes. A paired TV
+  can't reach the host controls, so the remote can't end your game.
+- **Sign out all devices** (Settings → Devices) signs out every phone, TV and
+  host browser except the one you click it from. Changing `HOST_PASSWORD` signs
+  out host devices.
+- **Guessing is rate limited:** 10 wrong passwords or codes from one network
+  locks that network out for 10 minutes. Use a host password nobody could guess.
+- `PLAYER_PASSWORD` is optional. Without it, phones join only with the code.
 
-**Recommended:** add a [rate-limiting rule](https://developers.cloudflare.com/waf/rate-limiting-rules/)
-on `/api/unlock` (the free plan includes one) so nobody can guess passwords
-quickly.
+Secrets: `npx wrangler secret put HOST_PASSWORD` (and `PLAYER_PASSWORD` if you
+want it) in production, or `.env` locally. If `HOST_PASSWORD` isn't set, the
+app stays locked and says so. The cookie-signing key is generated
+automatically and kept in D1.
 
 ## Settings
 

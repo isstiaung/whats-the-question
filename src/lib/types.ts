@@ -106,6 +106,10 @@ export type BoardPayload = {
   answeredCount: number;
   /** Per-player outcome rows, RESULT phase only. */
   results: ResultRow[] | null;
+  /** Code phones scan/type to join (the TV shows it as a QR). Only while a game is live. */
+  joinCode: string | null;
+  /** Host asked the TV to show the join QR full screen (BOARD phase only). */
+  joinOverlay: boolean;
 };
 
 export type HostSubmission = {
