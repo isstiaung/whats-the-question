@@ -17,7 +17,7 @@
     "db:seed:local": "wrangler d1 execute jeopardy-db --local --file=seeds/0001_quizzes.sql",
     "db:seed:remote": "wrangler d1 execute jeopardy-db --remote --file=seeds/0001_quizzes.sql",
     "db:reset:local": "rm -rf .wrangler/state && npm run db:migrate:local && npm run db:seed:local",
-    "test": "rm -rf .wrangler/e2e && wrangler d1 migrations apply jeopardy-db --local --persist-to .wrangler/e2e && wrangler d1 execute jeopardy-db --local --persist-to .wrangler/e2e --file=seeds/0001_quizzes.sql && tsx scripts/e2e-game.ts"
+    "test": "rm -rf .wrangler/e2e && CI=true wrangler d1 migrations apply jeopardy-db --local --persist-to .wrangler/e2e && wrangler d1 execute jeopardy-db --local --persist-to .wrangler/e2e --file=seeds/0001_quizzes.sql && tsx scripts/e2e-game.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.90.19",
