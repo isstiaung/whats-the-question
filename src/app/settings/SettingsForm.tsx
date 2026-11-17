@@ -12,7 +12,10 @@ import {
   type PublicSettings,
   type UiTheme,
 } from "@/lib/settings";
-import { createPairCode, saveSettings, signOutAllDevices } from "./actions";
+import type { HostEntry } from "@/lib/auth";
+import { addHost, createPairCode, removeHost, saveSettings, signOut, signOutAllDevices } from "./actions";
+
+export type AccountInfo = { email: string; isAdmin: boolean; hosts: HostEntry[] };
 
 const CARD = "rounded-xl border border-line bg-panel p-5 sm:p-6";
 const EYEBROW = "font-mono text-[11px] uppercase tracking-[0.25em] text-slate-400";
@@ -48,7 +51,7 @@ function stripMusicFile(settings: PublicSettings): AppSettings {
   return copy as AppSettings;
 }
 
-export function SettingsForm({ initial }: { initial: PublicSettings }) {
+export function SettingsForm({ initial, account }: { initial: PublicSettings; account: AccountInfo }) {
   const router = useRouter();
   const [draft, setDraft] = useState<AppSettings>(() => stripMusicFile(initial));
   const [saved, setSaved] = useState<AppSettings>(() => stripMusicFile(initial));
@@ -186,6 +189,10 @@ export function SettingsForm({ initial }: { initial: PublicSettings }) {
         volume={draft.music.volume}
         onChange={(music) => update({ music: { ...draft.music, ...music } })}
       />
+
+      <AccountSection email={account.email} isAdmin={account.isAdmin} />
+
+      {account.isAdmin && <HostsSection initial={account.hosts} />}
 
       <DevicesSection />
 
@@ -431,8 +438,8 @@ function DevicesSection() {
       <div className="mt-4 rounded-lg border border-red-900/60 bg-red-950/20 p-4">
         <p className="font-semibold text-white">Sign out all devices</p>
         <p className="mt-1 text-sm text-slate-400">
-          Signs out every phone, TV and host browser except this one. Use it if a phone was lost or the password was
-          shared too widely. To change the host password itself, update the HOST_PASSWORD secret.
+          Signs out every phone, TV and host browser except this one. Use it if a phone was lost or a code was shared
+          too widely. Other hosts just sign in with Google again.
         </p>
         <button
           type="button"
@@ -449,6 +456,119 @@ function DevicesSection() {
       <p role="status" className="mt-3 text-sm">
         {error ? <span className="text-red-400">{error}</span> : notice ? <span className="text-green-300">{notice}</span> : null}
       </p>
+    </Section>
+  );
+}
+
+function AccountSection({ email, isAdmin }: { email: string; isAdmin: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const leave = async () => {
+    setBusy(true);
+    const res = await signOut();
+    if (!res.ok) {
+      setBusy(false);
+      return setError(res.error);
+    }
+    window.location.replace("/unlock");
+  };
+
+  return (
+    <Section title="Your account" description="Hosts sign in with Google. There's no host password.">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="break-all font-semibold text-white">{email}</p>
+          <p className="text-sm text-slate-400">{isAdmin ? "Super admin: can add and remove hosts" : "Host"}</p>
+        </div>
+        <button type="button" className={BUTTON} onClick={leave} disabled={busy}>
+          {busy ? "Signing out…" : "Sign out"}
+        </button>
+      </div>
+      {error && <p className="mt-3 text-sm text-red-400">{error}</p>}
+    </Section>
+  );
+}
+
+function HostsSection({ initial }: { initial: HostEntry[] }) {
+  const [hosts, setHosts] = useState<HostEntry[]>(initial);
+  const [email, setEmail] = useState("");
+  const [armed, setArmed] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const add = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!email.trim() || busy) return;
+    setError(null);
+    setBusy(true);
+    const res = await addHost(email.trim());
+    setBusy(false);
+    if (!res.ok) return setError(res.error);
+    setHosts(res.hosts);
+    setEmail("");
+  };
+
+  const remove = async (target: string) => {
+    if (armed !== target) return setArmed(target);
+    setArmed(null);
+    setError(null);
+    setBusy(true);
+    const res = await removeHost(target);
+    setBusy(false);
+    if (!res.ok) return setError(res.error);
+    setHosts(res.hosts);
+  };
+
+  return (
+    <Section
+      title="Hosts"
+      description="Google accounts that can sign in as host. Hosts can run games and change settings; only super admins can change this list. Removing someone signs them out within seconds."
+    >
+      <form onSubmit={add} className="flex flex-col gap-2 sm:flex-row">
+        <input
+          type="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder="name@gmail.com"
+          aria-label="Google account email"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          className={`${INPUT} min-w-0 sm:flex-1`}
+        />
+        <button type="submit" className={BUTTON} disabled={busy || !email.trim()}>
+          Add host
+        </button>
+      </form>
+      {hosts.length === 0 ? (
+        <p className="mt-4 text-sm text-slate-400">No other hosts yet. Only super admins can sign in as host.</p>
+      ) : (
+        <ul className="mt-4 divide-y divide-line rounded-lg border border-line">
+          {hosts.map((h) => (
+            <li key={h.email} className="flex flex-wrap items-center gap-3 px-4 py-3">
+              <div className="min-w-0 flex-1">
+                <p className="break-all text-white">{h.email}</p>
+                <p className="text-xs text-slate-500">
+                  Added {new Date(h.addedAt).toLocaleDateString()} by {h.addedBy}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => remove(h.email)}
+                onBlur={() => setArmed((a) => (a === h.email ? null : a))}
+                disabled={busy}
+                className={`rounded-lg border px-3 py-1.5 text-sm font-semibold transition disabled:opacity-50 ${
+                  armed === h.email ? "border-red-500 bg-red-600 text-white" : "border-red-700 text-red-300 hover:bg-red-900/40"
+                }`}
+              >
+                {armed === h.email ? "Sure? Remove" : "Remove"}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && <p className="mt-3 text-sm text-red-400">{error}</p>}
     </Section>
   );
 }

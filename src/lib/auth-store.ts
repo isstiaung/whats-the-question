@@ -1,7 +1,21 @@
-// D1-backed auth state: the session signing key, the phone join code, one-time
-// TV pairing codes, and failed-attempt rate limiting. Edge-safe (middleware
-// imports resolveRole). Schema: migrations/0003_auth.sql.
-import { getHostPassword, getPlayerPassword, normalizeCode, safeEqual, verifyToken, type Role } from "./auth";
+// D1-backed auth state: the session signing key, the host list, the phone join
+// code, one-time TV pairing codes, and failed-attempt rate limiting. Edge-safe
+// (middleware imports resolveRole). Schema: migrations/0003_auth.sql, 0004_hosts.sql.
+import { GameError } from "./db";
+import {
+  getAdminEmails,
+  getPlayerPassword,
+  isAdminEmail,
+  normalizeCode,
+  normalizeEmail,
+  safeEqual,
+  verifyToken,
+  type HostEntry,
+  type Role,
+  type Session,
+} from "./auth";
+
+export type { HostEntry };
 
 // ---------------------------------------------------------------- signing key
 
@@ -36,15 +50,84 @@ export async function rotateSigningKey(db: D1Database): Promise<string> {
   return key;
 }
 
-export async function resolveRole(db: D1Database, cookie: string | undefined): Promise<Role | null> {
-  if (!cookie) return null;
+async function verifyCookie(db: D1Database, cookie: string): Promise<Session | null> {
   const cached = await getSigningKey(db);
-  const role = await verifyToken(cached, cookie);
-  if (role) return role;
+  const session = await verifyToken(cached, cookie);
+  if (session) return session;
   // The key may have just been replaced by another instance (sign-out-all issues
   // the host a cookie under the NEW key): re-read it once before rejecting.
   const current = await getSigningKey(db, Date.now(), true);
   return current === cached ? null : verifyToken(current, cookie);
+}
+
+/** The cookie's session, or null if it's forged, expired, or a host who was removed. */
+export async function resolveSession(db: D1Database, cookie: string | undefined): Promise<Session | null> {
+  if (!cookie) return null;
+  const session = await verifyCookie(db, cookie);
+  if (!session) return null;
+  if (session.role === "host" && !(await isHost(db, session.email))) return null;
+  return session;
+}
+
+export async function resolveRole(db: D1Database, cookie: string | undefined): Promise<Role | null> {
+  return (await resolveSession(db, cookie))?.role ?? null;
+}
+
+// ---------------------------------------------------------------- host list
+
+/** Per-isolate cache of the Host table, same TTL as the key: a removed host is
+ *  locked out within KEY_TTL_MS everywhere (immediately on this instance). */
+let cachedHosts: { emails: Set<string>; fetchedAt: number } | null = null;
+
+async function hostEmails(db: D1Database, fresh: boolean): Promise<Set<string>> {
+  const now = Date.now();
+  if (!fresh && cachedHosts && now - cachedHosts.fetchedAt < KEY_TTL_MS) return cachedHosts.emails;
+  const { results } = await db.prepare("SELECT email FROM Host").all<{ email: string }>();
+  cachedHosts = { emails: new Set(results.map((r) => r.email)), fetchedAt: now };
+  return cachedHosts.emails;
+}
+
+/** True for a super admin (ADMIN_EMAIL) or anyone on the host list. */
+export async function isHost(db: D1Database, email: string | null): Promise<boolean> {
+  if (!email) return false;
+  const normalized = normalizeEmail(email);
+  if (isAdminEmail(normalized)) return true;
+  if ((await hostEmails(db, false)).has(normalized)) return true;
+  // Just added on another instance? Re-read once before saying no.
+  return (await hostEmails(db, true)).has(normalized);
+}
+
+export async function listHosts(db: D1Database): Promise<HostEntry[]> {
+  const { results } = await db.prepare("SELECT email, addedAt, addedBy FROM Host ORDER BY email").all<HostEntry>();
+  return results;
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export async function addHost(db: D1Database, email: string, addedBy: string, now = Date.now()): Promise<HostEntry> {
+  const normalized = normalizeEmail(email);
+  if (!EMAIL_RE.test(normalized) || normalized.length > 254) throw new GameError("That doesn't look like an email address");
+  if (isAdminEmail(normalized)) throw new GameError("That's a super admin already (set by ADMIN_EMAIL)");
+  await db
+    .prepare("INSERT INTO Host (email, addedAt, addedBy) VALUES (?, ?, ?) ON CONFLICT (email) DO NOTHING")
+    .bind(normalized, now, normalizeEmail(addedBy))
+    .run();
+  await hostEmails(db, true);
+  const row = await db.prepare("SELECT email, addedAt, addedBy FROM Host WHERE email = ?").bind(normalized).first<HostEntry>();
+  return row!;
+}
+
+/** Removes a host. Their sessions stop working (within KEY_TTL_MS on other instances). */
+export async function removeHost(db: D1Database, email: string): Promise<void> {
+  const normalized = normalizeEmail(email);
+  if (isAdminEmail(normalized)) throw new GameError("Super admins are set by the ADMIN_EMAIL secret, not here");
+  await db.prepare("DELETE FROM Host WHERE email = ?").bind(normalized).run();
+  await hostEmails(db, true);
+}
+
+/** Exposed for the unlock page's setup warning. */
+export function hasAdmin(): boolean {
+  return getAdminEmails().length > 0;
 }
 
 // ---------------------------------------------------------------- codes
@@ -99,14 +182,12 @@ async function consumePairCode(db: D1Database, code: string, now: number): Promi
 // ---------------------------------------------------------------- unlock
 
 /**
- * What a typed secret unlocks: host password → host, player password or the
- * current join code → player, a live pairing code → screen (consumed).
+ * What a typed secret unlocks: the player password or the current join code →
+ * player, a live pairing code → screen (consumed). Hosts sign in with Google.
  */
-export async function authenticate(db: D1Database, secret: string, now = Date.now()): Promise<Role | null> {
+export async function authenticate(db: D1Database, secret: string, now = Date.now()): Promise<Exclude<Role, "host"> | null> {
   const typed = secret.trim();
   if (!typed) return null;
-  const host = getHostPassword();
-  if (host && safeEqual(typed, host)) return "host";
   const player = getPlayerPassword();
   if (player && safeEqual(typed, player)) return "player";
   if (await matchJoinCode(db, typed)) return "player";
