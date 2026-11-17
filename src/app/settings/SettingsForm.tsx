@@ -600,7 +600,7 @@ function ColorField({ label, hint, value, onChange }: { label: string; hint: str
         value={value}
         onChange={(e) => onChange(e.target.value)}
         aria-label={label}
-        className="h-8 w-10 shrink-0 cursor-pointer rounded border-0 bg-transparent p-0"
+        className="h-8 w-10 shrink-0 rounded border-0 bg-transparent p-0"
       />
       <span className="min-w-0 flex-1">
         <span className="block text-sm text-slate-200">{label}</span>
@@ -625,7 +625,7 @@ function Toggle({
   className?: string;
 }) {
   return (
-    <label className={`flex cursor-pointer items-start gap-3 ${className}`}>
+    <label className={`flex items-start gap-3 ${className}`}>
       <input
         type="checkbox"
         role="switch"
