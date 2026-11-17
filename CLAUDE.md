@@ -6,7 +6,7 @@ Hosted on Cloudflare Workers (free plan) with D1; quizzes are generated locally 
 This document is authoritative. Do not invent features not listed here.
 
 ## Non-Goals (Important)
-❌ No accounts or per-user auth — TWO shared passwords (`HOST_PASSWORD` full access, `PLAYER_PASSWORD` /play only) gate the whole app
+❌ No accounts or per-user auth — a shared `HOST_PASSWORD`, an optional `PLAYER_PASSWORD`, plus per-game join codes (QR on the TV) and one-time TV pairing codes
 ❌ No buzzer system
 ❌ No websockets (polling only)
 ❌ No heavy animation — playful micro-motion only (marquee bulbs, spotlight, pop-in from the "Broadcast Night" utilities in globals.css), always gated by prefers-reduced-motion; the TV board grid stays static
@@ -24,7 +24,9 @@ This document is authoritative. Do not invent features not listed here.
 - **Quiz** (TEXT id = slug): title, status DRAFT|GENERATING|PUBLISHED|ARCHIVED, `theme` JSON (QuizTheme), `rules` JSON (QuizRules), genPrompt
 - **Category / Clue** (deterministic TEXT ids `quiz/r1/c0`, `quiz/r1/c0/q0`): content only, no play state
 - **GameRun** (INT id): one playthrough of a quiz — activeRound/phase/activeClueId live HERE, plus status ACTIVE|COMPLETED and endedAt. Scores are saved per run forever
-- **AppState** (singleton): `activeRunId` — the run every screen follows; `settings` JSON (AppSettings, migration 0002)
+- **AppState** (singleton): `activeRunId` — the run every screen follows; `settings` JSON (AppSettings, migration 0002); `joinOverlay` (migration 0003)
+- **AuthState** (singleton, migration 0003): session `signingKey`, phone `joinCode`, TV `pairCode` + `pairExpiresAt`. Kept apart from AppState so no game/settings query can select the key
+- **LoginAttempt**: failed unlock/join attempts per IP (rate limiting)
 - **Media**: host-uploaded files keyed by name (only `themeMusic`), base64 TEXT — D1 returns BLOBs as number arrays, too slow to rebuild in the Workers CPU budget. Raw cap 1.4MB (D1 row limit 2MB after base64)
 - **Player**: per-run (unique name within a run; same name rejoins)
 - **PlayedClue**: per-run played set (clues replay across runs)
@@ -32,12 +34,17 @@ This document is authoritative. Do not invent features not listed here.
 - **Wager**: per run+clue+player — used for Daily Doubles AND Final Jeopardy
 - **GenerationJob**: AI generation bookkeeping (FULL quiz or single CLUE)
 
-## Auth (shared-key gate, two roles)
-- ONE unlock field, TWO passwords: `HOST_PASSWORD` → host role (full access); `PLAYER_PASSWORD` → player role (`/play` + `/api/poll/play` ONLY — other pages redirect to `/play`, other APIs 403). Unlocking with the player password always lands on `/play` regardless of `?from=`
-- The `jq_auth` cookie holds SHA-256 of whichever password matched; `src/middleware.ts` maps it back to a role (`resolveRole` in `src/lib/auth.ts`) on every route except `/unlock`, `/api/unlock`, and public media; no cookie = API 401, pages redirect to `/unlock?from=…`
-- Server actions re-check roles via `src/lib/server-auth.ts` (`requireHost` in host/studio actions, `requireAuth` in play actions) — middleware path-gating alone can't distinguish which action a POST invokes
-- Secret sources: `wrangler secret put HOST_PASSWORD` / `PLAYER_PASSWORD` (prod, via nodejs_compat `process.env`), `.env` (dev/preview). Unset `HOST_PASSWORD` = app locked, equal passwords = unlock 500s — fail loudly. Unset `PLAYER_PASSWORD` = only the host can unlock
-- Cookie: HttpOnly, SameSite=Lax, 90 days, `Secure` only on https (phones use plain `http://<LAN-IP>` in local dev). Rotating a password invalidates that role's cookies
+## Auth (signed sessions, three roles)
+- Roles: `host` (everything), `player` (`/play` + `/api/poll/play`), `screen` = the TV (`/board` + `/api/poll/board`). Limited roles are redirected to their home page; other APIs 403. No cookie = API 401, pages redirect to `/unlock?from=…`
+- ONE unlock field (`/api/unlock`) accepts: `HOST_PASSWORD` → host; `PLAYER_PASSWORD` (optional) → player; the current join code → player; a live TV pairing code → screen (single-use, 10 min). Only host honours `?from=`; player lands on `/play`, screen on `/board`
+- QR join: `GET /join?code=…` (public route) accepts ONLY the join code (never passwords or pairing codes in URLs), sets a player cookie, redirects to `/play`; an existing host/player session is kept. The join code rotates on every `startRun` and via the host "New" button; already-joined phones stay in. It reaches the TV/host in the board/host poll payloads (only while the run is ACTIVE) — never the play payload
+- `AppState.joinOverlay`: host "Show on TV" puts the join QR full screen on the TV during BOARD; `selectClue`/`startFinalJeopardy` clear it so it can never cover a question
+- Cookie `jq_auth` = `<role>.<issuedAtSec>.<HMAC-SHA256>` signed with a random key in `AuthState.signingKey` (D1, generated on first use; `src/lib/auth.ts` sign/verify, `src/lib/auth-store.ts` D1 side). Host tokens also sign over `HOST_PASSWORD`, so changing it signs out hosts. "Sign out all devices" (Settings) rotates the key and re-issues the clicking host's cookie. Middleware caches the key per isolate for 5s and re-reads it once when verification fails (so a freshly re-issued cookie works immediately; stale cookies die within 5s). Never put a password-derived value in the cookie
+- Rate limit: `LoginAttempt` per client IP (`cf-connecting-ip`), 10 failures per 10-minute window → 429 on `/api/unlock` and a notice redirect on `/join`. Checked BEFORE evaluating the secret
+- Server actions re-check roles (`src/lib/server-auth.ts`): `requireHost` in host/studio/settings actions, `requirePlayer` (player or host — never screen) in play actions. Middleware path-gating alone can't distinguish which action a POST invokes
+- Secrets: `wrangler secret put HOST_PASSWORD` / `PLAYER_PASSWORD` (prod), `.env` (dev). Unset `HOST_PASSWORD` = app locked, equal passwords = unlock 500s — fail loudly
+- Cookie: HttpOnly, SameSite=Lax, 90 days, `Secure` only on https (phones use plain `http://<LAN-IP>` in local dev)
+- Middleware reads D1 (`AuthState`) on every request (cached), so migration 0003 must be applied before deploying — without it every request fails
 
 ## Global Game Invariants (DO NOT BREAK)
 - Exactly one AppState row; all clients follow `activeRunId`
@@ -67,10 +74,10 @@ This document is authoritative. Do not invent features not listed here.
 - `endGame` marks the run COMPLETED but keeps screens on the final standings; `exitToLobby` detaches
 
 ## Views
-- **/unlock** — shared-password gate (sets the role cookie; host returns to `?from=`, player always lands on `/play`)
+- **/unlock** — the one unlock field for passwords and codes (sets the role cookie; host returns to `?from=`, player → `/play`, TV → `/board`). `/join?code=` is the QR target
 - **/** — landing links (host only; the Writers' Room card renders only in development)
-- **/settings** — host-only, works in production: app name, game terms, UI theme (presets + 7 colors, live preview, override-quiz-colors), default rules for new quizzes, theme music (upload/replace/remove via `/api/settings/music`, enabled, volume). Settings are read once per page load by the root layout (`getSettings`) and shared via `SettingsProvider` — NOT polled, so open screens update on their next load
-- **/board** — TV. BOARD=grid, WAGERING=category only (never the question), QUESTION=question, JUDGING=question+badge, RESULT=answer + per-player deltas, GAME_OVER=podium. Never shows inputs or answers early
+- **/settings** — host-only, works in production: app name, game terms, UI theme (presets + 7 colors, live preview, override-quiz-colors), default rules for new quizzes, theme music (upload/replace/remove via `/api/settings/music`, enabled, volume), Devices (one-time TV pairing code, sign out all devices — immediate actions, not part of the Save draft). Settings are read once per page load by the root layout (`getSettings`) and shared via `SettingsProvider` — NOT polled, so open screens update on their next load
+- **/board** — TV (host or screen role). Join QR: full-board lobby card while no players have joined, a small QR + code in the score bar after (click to enlarge locally), full screen when the host toggles "Show on TV". BOARD=grid, WAGERING=category only (never the question), QUESTION=question, JUDGING=question+badge, RESULT=answer + per-player deltas, GAME_OVER=podium. Never shows inputs or answers early
 - **/play** — phone. ENTER NAME → WAIT → (WAGER) → ANSWER → RESULT → WAIT. One submission per clue; wagers editable until reveal; skip only on regular clues; wake-lock held; stale identity auto-logs-out; "new game starting" prompt when the host starts a different run
 - **/host** — control panel + lobby (start/resume/end runs, past-run scores) + judging (verdicts CORRECT/INCORRECT/CLEAR, stake preview, gate on all judged) + scoreboard with custom ± adjustments. The host may be playing too: the answer — and other players' answer text (QUESTION shows only who answered/skipped) — appears only from JUDGING (after lockSubmissions), and WAGERING hides the question like everywhere else
 - **/studio** — quiz builder, DEV-ONLY (middleware 404s `/api/studio` and redirects `/studio` → `/` outside development): prompt → `claude -p` generates 6×5 + 6×5 + final (+theme) → review each clue, edit or regenerate individual clues with notes → publish (validates board shape, pushes to remote D1)

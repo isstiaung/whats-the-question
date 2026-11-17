@@ -1,5 +1,10 @@
+// The one unlock field: host password, player password, the TV's join code, or a
+// one-time TV pairing code. Failed attempts are rate limited per IP.
 import { NextRequest, NextResponse } from "next/server";
-import { AUTH_COOKIE, AUTH_MAX_AGE, computeAuthToken, getHostPassword, getPlayerPassword, type Role } from "@/lib/auth";
+import { getHostPassword, getPlayerPassword } from "@/lib/auth";
+import { authenticate, clearFailures, clientIp, recordFailure, retryAfterMs } from "@/lib/auth-store";
+import { getDb } from "@/lib/db";
+import { setSessionCookie } from "@/lib/session-cookie";
 
 export const dynamic = "force-dynamic";
 
@@ -13,32 +18,34 @@ export async function POST(request: NextRequest) {
     );
   }
   if (playerPassword !== null && playerPassword === hostPassword) {
+    return NextResponse.json({ ok: false, error: "HOST_PASSWORD and PLAYER_PASSWORD must differ — fix the secrets" }, { status: 500 });
+  }
+
+  const db = await getDb();
+  const ip = clientIp(request.headers);
+  const wait = await retryAfterMs(db, ip);
+  if (wait > 0) {
+    const minutes = Math.ceil(wait / 60_000);
     return NextResponse.json(
-      { ok: false, error: "HOST_PASSWORD and PLAYER_PASSWORD must differ — fix the secrets" },
-      { status: 500 }
+      { ok: false, error: `Too many wrong tries — wait ${minutes} minute${minutes === 1 ? "" : "s"} and try again` },
+      { status: 429, headers: { "Retry-After": String(Math.ceil(wait / 1000)) } }
     );
   }
+
   let attempt = "";
   try {
     const body = (await request.json()) as { password?: string };
-    attempt = typeof body.password === "string" ? body.password.trim() : "";
+    attempt = typeof body.password === "string" ? body.password : "";
   } catch {
     // fall through to the mismatch response
   }
-  const role: Role | null =
-    attempt === hostPassword ? "host" : playerPassword !== null && attempt === playerPassword ? "player" : null;
+  const role = await authenticate(db, attempt);
   if (!role) {
-    return NextResponse.json({ ok: false, error: "Wrong password" }, { status: 401 });
+    await recordFailure(db, ip);
+    return NextResponse.json({ ok: false, error: "That password or code didn't work" }, { status: 401 });
   }
+  await clearFailures(db, ip);
   const response = NextResponse.json({ ok: true, role });
-  const https =
-    request.nextUrl.protocol === "https:" || request.headers.get("x-forwarded-proto")?.includes("https") === true;
-  response.cookies.set(AUTH_COOKIE, await computeAuthToken(attempt), {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: https, // phones join over plain http://<LAN-IP> in local dev
-    path: "/",
-    maxAge: AUTH_MAX_AGE,
-  });
+  await setSessionCookie(db, request, response, role);
   return response;
 }

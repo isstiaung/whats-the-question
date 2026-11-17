@@ -26,7 +26,7 @@ export function Scoreboard({ runId, players, activeClueValue }: ScoreboardProps)
       <h2 className="mb-3 text-center font-mono text-[11px] uppercase tracking-[0.25em] text-slate-400">Scoreboard</h2>
 
       {sorted.length === 0 ? (
-        <p className="text-center text-sm text-slate-400">No players yet — phones join at /play.</p>
+        <p className="text-center text-sm text-slate-400">No players yet. Phones join by scanning the QR code on the TV.</p>
       ) : (
         <div className="space-y-2">
           {sorted.map((player) => (
