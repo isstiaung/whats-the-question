@@ -1,0 +1,196 @@
+// Shared domain + API payload types. The server is the source of truth for all
+// of these shapes; hooks and components must consume them as-is.
+
+export type RoundKey = "ROUND_ONE" | "ROUND_TWO" | "FINAL_ROUND" | "GAME_OVER";
+export type Phase = "BOARD" | "WAGERING" | "QUESTION" | "JUDGING" | "RESULT";
+export type SubmissionStatus = "ANSWERED" | "SKIPPED" | "NO_ANSWER";
+export type QuizStatus = "DRAFT" | "GENERATING" | "PUBLISHED" | "ARCHIVED";
+export type RunStatus = "ACTIVE" | "COMPLETED";
+export type Verdict = "CORRECT" | "INCORRECT" | "CLEAR";
+
+export type QuizTheme = {
+  title: string;
+  tagline: string;
+  loginHeading: string;
+  loginSubheading: string;
+  /** Accent/gold color used for headings, values, buttons. Hex. */
+  accent: string;
+  /** Round 1 board/tile base color. Hex. */
+  board1: string;
+  /** Round 2 board/tile base color. Hex. */
+  board2: string;
+  /** Final Round background color. Hex. */
+  boardFinal: string;
+  /** Sorted descending by `min`; first entry whose min <= score wins. */
+  gameOverMessages: { min: number; message: string }[];
+};
+
+export type QuizRules = {
+  /** When true, a wrong answer on a REGULAR clue deducts its value.
+   *  Wager clue / Final Round always stake the player's wager. */
+  penalizeIncorrect: boolean;
+  /** When false, wager clues play as regular clues (no wagering, face value). */
+  wagerClues: boolean;
+};
+
+export type RunPublic = {
+  id: number;
+  quizId: string;
+  label: string | null;
+  status: RunStatus;
+  activeRound: RoundKey;
+  phase: Phase;
+  activeClueId: string | null;
+  createdAt: number;
+  endedAt: number | null;
+};
+
+export type QuizPublic = {
+  id: string;
+  title: string;
+  description: string | null;
+  status: QuizStatus;
+  theme: QuizTheme;
+  rules: QuizRules;
+};
+
+export type PlayerPublic = { id: number; name: string; score: number };
+
+export type BoardCell = {
+  id: string;
+  value: number | null;
+  isWagerClue: boolean;
+  ord: number;
+  isPlayed: boolean;
+};
+
+export type BoardCategory = {
+  id: string;
+  name: string;
+  description: string | null;
+  ord: number;
+  clues: BoardCell[];
+};
+
+export type ActiveCluePublic = {
+  id: string;
+  categoryId: string;
+  categoryName: string;
+  /** null while hidden (WAGERING phase on board/play). */
+  question: string | null;
+  value: number | null;
+  isWagerClue: boolean;
+  isFinal: boolean;
+};
+
+export type ResultRow = {
+  playerId: number;
+  playerName: string;
+  status: SubmissionStatus;
+  answerText: string | null;
+  isCorrect: boolean | null;
+  scoreDelta: number | null;
+  wager: number | null;
+};
+
+export type BoardPayload = {
+  run: RunPublic | null;
+  quiz: QuizPublic | null;
+  /** Categories+cells for the current round (empty for FINAL/GAME_OVER handled views). */
+  categories: BoardCategory[];
+  activeClue: ActiveCluePublic | null;
+  /** Correct answer, RESULT phase only. */
+  revealAnswer: string | null;
+  players: PlayerPublic[];
+  /** Submissions received for the active clue (all phases with a clue). */
+  answeredCount: number;
+  /** Per-player outcome rows, RESULT phase only. */
+  results: ResultRow[] | null;
+};
+
+export type HostSubmission = {
+  id: number;
+  playerId: number;
+  playerName: string;
+  status: SubmissionStatus;
+  answerText: string | null;
+  isCorrect: boolean | null;
+  scoreDelta: number | null;
+  submittedAt: number;
+  wager: number | null;
+};
+
+export type QuizListItem = {
+  id: string;
+  title: string;
+  status: QuizStatus;
+  createdAt: number;
+  clueCount: number;
+};
+
+export type PastRun = {
+  run: RunPublic;
+  quizTitle: string;
+  players: PlayerPublic[];
+};
+
+export type HostLobby = {
+  quizzes: QuizListItem[];
+  activeRuns: PastRun[];
+  pastRuns: PastRun[];
+};
+
+export type HostPayload = BoardPayload & {
+  /** The host's clue: question from reveal on, answer only once submissions are locked (the host may be playing too). */
+  activeClueFull: (ActiveCluePublic & { answer: string | null }) | null;
+  submissions: HostSubmission[];
+  wagerCount: number;
+  /** Unplayed clues remaining in the current round (gates Next Round). */
+  unplayedCount: number;
+  /** Present when there is no followable run, or the run is over — data for the lobby UI. */
+  lobby: HostLobby | null;
+};
+
+export type PlaySubmission = {
+  status: SubmissionStatus;
+  answerText: string | null;
+  isCorrect: boolean | null;
+  scoreDelta: number | null;
+};
+
+export type PlayPayload = {
+  run: RunPublic | null;
+  quiz: QuizPublic | null;
+  activeClue: ActiveCluePublic | null;
+  me: {
+    player: PlayerPublic;
+    submission: PlaySubmission | null;
+    wager: number | null;
+    /** Server-computed wager ceiling during WAGERING; null otherwise. */
+    maxWager: number | null;
+  } | null;
+  /** The stored playerId no longer exists — client must log out. */
+  playerNotFound: boolean;
+  /** A different, joinable run is now the followed run. */
+  newRunAvailable: boolean;
+};
+
+export type ActionResult<T extends object = Record<never, never>> =
+  | ({ ok: true } & T)
+  | { ok: false; error: string };
+
+/** All views poll their single endpoint at this interval (ms). Chosen to fit
+ *  a full game night comfortably inside Workers free tier's 100k req/day. */
+export const POLL_MS = 1500;
+
+export const ROUND_LABELS: Record<RoundKey, string> = {
+  ROUND_ONE: "Round One",
+  ROUND_TWO: "Round Two",
+  FINAL_ROUND: "Final Round",
+  GAME_OVER: "Game Over",
+};
+
+export const ROUND_VALUES: Record<"ROUND_ONE" | "ROUND_TWO", number[]> = {
+  ROUND_ONE: [200, 400, 600, 800, 1000],
+  ROUND_TWO: [400, 800, 1200, 1600, 2000],
+};
