@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { AUTH_COOKIE, getHostPassword, type Role } from "@/lib/auth";
+import { AUTH_COOKIE, type Role } from "@/lib/auth";
 import { resolveRole } from "@/lib/auth-store";
 import { getDb } from "@/lib/db";
 
@@ -32,16 +32,12 @@ export async function middleware(request: NextRequest) {
     const { home, paths } = ALLOWED[role];
     if (paths.has(pathname)) return NextResponse.next();
     if (pathname.startsWith("/api")) {
-      return NextResponse.json({ error: "Host password required" }, { status: 403 });
+      return NextResponse.json({ error: "Hosts only" }, { status: 403 });
     }
     return NextResponse.redirect(new URL(home, request.url));
   }
   if (pathname.startsWith("/api")) {
-    const configured = getHostPassword() !== null;
-    return NextResponse.json(
-      { error: configured ? "Unauthorized — unlock the app first" : "HOST_PASSWORD is not configured" },
-      { status: 401 }
-    );
+    return NextResponse.json({ error: "Unauthorized — sign in first" }, { status: 401 });
   }
   const url = request.nextUrl.clone();
   url.pathname = "/unlock";
@@ -50,8 +46,8 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  // Everything except the unlock + QR-join flows, Next internals, and the exact
+  // Everything except the unlock, QR-join and Google sign-in flows, Next internals, and the exact
   // public media files. List files by name: a pattern like `.*\.svg` would also
   // match `/studio/x.svg` and skip auth for any page path containing it.
-  matcher: ["/((?!unlock|api/unlock|join|_next/static|_next/image|favicon\\.ico$|apple-icon\\.png$|icon\\.svg$).*)"],
+  matcher: ["/((?!unlock|api/unlock|join|auth/google|_next/static|_next/image|favicon\\.ico$|apple-icon\\.png$|icon\\.svg$).*)"],
 };

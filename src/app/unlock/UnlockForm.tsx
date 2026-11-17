@@ -2,10 +2,10 @@
 
 import { useState } from "react";
 
-/** Where each role lands. Only the host honours ?from= (other roles can't reach other pages). */
+/** Where each role lands (hosts sign in with Google instead). */
 const HOME = { player: "/play", screen: "/board" } as const;
 
-export function UnlockForm({ target, initialError }: { target: string; initialError: string | null }) {
+export function UnlockForm({ initialError }: { initialError: string | null }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(initialError);
   const [pending, setPending] = useState(false);
@@ -22,13 +22,13 @@ export function UnlockForm({ target, initialError }: { target: string; initialEr
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ password: password.trim() }),
       });
-      const data = (await res.json()) as { ok: boolean; role?: "host" | "player" | "screen"; error?: string };
+      const data = (await res.json()) as { ok: boolean; role?: "player" | "screen"; error?: string };
       if (data.ok && data.role) {
         // Full navigation so middleware sees the fresh cookie everywhere.
-        window.location.replace(data.role === "host" ? target : HOME[data.role]);
+        window.location.replace(HOME[data.role]);
         return;
       }
-      setError(data.error ?? "Wrong password");
+      setError(data.error ?? "That code didn't work");
       setPending(false);
     } catch {
       setError("Could not reach the server — try again");
@@ -43,9 +43,10 @@ export function UnlockForm({ target, initialError }: { target: string; initialEr
           type={reveal ? "text" : "password"}
           inputMode="text"
           autoFocus
+          aria-label="Code from the TV"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          placeholder="Password or code"
+          placeholder="ABC 123"
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}

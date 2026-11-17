@@ -11,7 +11,7 @@ import { currentRole } from "@/lib/server-auth";
 export const dynamic = "force-dynamic";
 
 async function hostOnly(): Promise<NextResponse | null> {
-  return (await currentRole()) === "host" ? null : NextResponse.json({ ok: false, error: "Host password required" }, { status: 403 });
+  return (await currentRole()) === "host" ? null : NextResponse.json({ ok: false, error: "Hosts only" }, { status: 403 });
 }
 
 function fail(err: unknown): NextResponse {

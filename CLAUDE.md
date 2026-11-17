@@ -6,7 +6,7 @@ Hosted on Cloudflare Workers (free plan) with D1; quizzes are generated locally 
 This document is authoritative. Do not invent features not listed here.
 
 ## Non-Goals (Important)
-❌ No accounts or per-user auth — a shared `HOST_PASSWORD`, an optional `PLAYER_PASSWORD`, plus per-game join codes (QR on the TV) and one-time TV pairing codes
+❌ No player accounts — hosts sign in with Google (allowlist), players/TV use per-game join codes (QR on the TV), an optional `PLAYER_PASSWORD`, and one-time TV pairing codes. No other identity providers, no email/password accounts
 ❌ No buzzer system
 ❌ No websockets (polling only)
 ❌ No heavy animation — playful micro-motion only (marquee bulbs, spotlight, pop-in from the "Broadcast Night" utilities in globals.css), always gated by prefers-reduced-motion; the TV board grid stays static
@@ -27,6 +27,7 @@ This document is authoritative. Do not invent features not listed here.
 - **AppState** (singleton): `activeRunId` — the run every screen follows; `settings` JSON (AppSettings, migration 0002); `joinOverlay` (migration 0003)
 - **AuthState** (singleton, migration 0003): session `signingKey`, phone `joinCode`, TV `pairCode` + `pairExpiresAt`. Kept apart from AppState so no game/settings query can select the key
 - **LoginAttempt**: failed unlock/join attempts per IP (rate limiting)
+- **Host** (migration 0004): Google accounts allowed to host (lowercase `email` PK, `addedAt`, `addedBy`). Super admins come from `ADMIN_EMAIL`, never this table
 - **Media**: host-uploaded files keyed by name (only `themeMusic`), base64 TEXT — D1 returns BLOBs as number arrays, too slow to rebuild in the Workers CPU budget. Raw cap 1.4MB (D1 row limit 2MB after base64)
 - **Player**: per-run (unique name within a run; same name rejoins)
 - **PlayedClue**: per-run played set (clues replay across runs)
@@ -36,15 +37,19 @@ This document is authoritative. Do not invent features not listed here.
 
 ## Auth (signed sessions, three roles)
 - Roles: `host` (everything), `player` (`/play` + `/api/poll/play`), `screen` = the TV (`/board` + `/api/poll/board`). Limited roles are redirected to their home page; other APIs 403. No cookie = API 401, pages redirect to `/unlock?from=…`
-- ONE unlock field (`/api/unlock`) accepts: `HOST_PASSWORD` → host; `PLAYER_PASSWORD` (optional) → player; the current join code → player; a live TV pairing code → screen (single-use, 10 min). Only host honours `?from=`; player lands on `/play`, screen on `/board`
+- Hosts sign in with Google ONLY (no host password): `GET /auth/google?from=` → Google (OIDC code flow, PKCE, nonce, state in a signed `jq_oauth` cookie scoped to `/auth/google`, 10 min) → `GET /auth/google/callback` exchanges the code with the client secret and checks iss/aud/exp/nonce/email_verified (`src/lib/google.ts`, no library; the ID token comes straight from Google's token endpoint so its signature isn't re-verified). The account gets in only if `isHost`: a super admin (`ADMIN_EMAIL` secret, comma-separated) or a row in the `Host` table
+- Host list (`Host` table, migration 0004): managed by super admins in Settings → Hosts (`requireAdmin`). Super admins are never stored in the table and can't be added/removed there. Every host request re-checks the list (`resolveSession`), so removing a host revokes their cookie — the list is cached per isolate for 5s and re-read once on a miss
+- Dev only: with no Google secrets, `/auth/google` signs straight in as the first `ADMIN_EMAIL` when `NODE_ENV === "development"` AND the Host header is localhost (never on a LAN IP, never in production)
+- The unlock CODE field (`/api/unlock`) accepts: `PLAYER_PASSWORD` (optional) → player; the current join code → player; a live TV pairing code → screen (single-use, 10 min). Player lands on `/play`, screen on `/board`; host returns to `?from=` (sanitized by `sameOriginPath` in `src/lib/redirect.ts`)
 - QR join: `GET /join?code=…` (public route) accepts ONLY the join code (never passwords or pairing codes in URLs), sets a player cookie, redirects to `/play`; an existing host/player session is kept. The join code rotates on every `startRun` and via the host "New" button; already-joined phones stay in. It reaches the TV/host in the board/host poll payloads (only while the run is ACTIVE) — never the play payload
 - `AppState.joinOverlay`: host "Show on TV" puts the join QR full screen on the TV during BOARD; `selectClue`/`startFinalJeopardy` clear it so it can never cover a question
-- Cookie `jq_auth` = `<role>.<issuedAtSec>.<HMAC-SHA256>` signed with a random key in `AuthState.signingKey` (D1, generated on first use; `src/lib/auth.ts` sign/verify, `src/lib/auth-store.ts` D1 side). Host tokens also sign over `HOST_PASSWORD`, so changing it signs out hosts. "Sign out all devices" (Settings) rotates the key and re-issues the clicking host's cookie. Middleware caches the key per isolate for 5s and re-reads it once when verification fails (so a freshly re-issued cookie works immediately; stale cookies die within 5s). Never put a password-derived value in the cookie
+- Cookie `jq_auth`: `<role>.<issuedAtSec>.<sig>` for player/screen, `host.<issuedAtSec>.<base64url email>.<sig>` for hosts; sig = HMAC-SHA256 over `<role>.<issuedAt>.<email or "">` with a random key in `AuthState.signingKey` (D1, generated on first use; `src/lib/auth.ts` sign/verify, `src/lib/auth-store.ts` D1 side). "Sign out all devices" (Settings) rotates the key and re-issues the clicking host's cookie. Middleware caches the key per isolate for 5s and re-reads it once when verification fails. Never put a password-derived value in the cookie
 - Rate limit: `LoginAttempt` per client IP (`cf-connecting-ip`), 10 failures per 10-minute window → 429 on `/api/unlock` and a notice redirect on `/join`. Checked BEFORE evaluating the secret
-- Server actions re-check roles (`src/lib/server-auth.ts`): `requireHost` in host/studio/settings actions, `requirePlayer` (player or host — never screen) in play actions. Middleware path-gating alone can't distinguish which action a POST invokes
-- Secrets: `wrangler secret put HOST_PASSWORD` / `PLAYER_PASSWORD` (prod), `.env` (dev). Unset `HOST_PASSWORD` = app locked, equal passwords = unlock 500s — fail loudly
+- Server actions re-check roles (`src/lib/server-auth.ts`): `requireHost` (returns the email) in host/studio/settings actions, `requireAdmin` for the host list, `requirePlayer` (player or host — never screen) in play actions. Middleware path-gating alone can't distinguish which action a POST invokes
+- Secrets: `ADMIN_EMAIL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, optional `PLAYER_PASSWORD` — `wrangler secret put` (prod), `.env` (dev). Missing admin/Google config = the unlock page says so instead of offering sign-in. Google OAuth client redirect URI: `<origin>/auth/google/callback`
 - Cookie: HttpOnly, SameSite=Lax, 90 days, `Secure` only on https (phones use plain `http://<LAN-IP>` in local dev)
-- Middleware reads D1 (`AuthState`) on every request (cached), so migration 0003 must be applied before deploying — without it every request fails
+- Middleware reads D1 (`AuthState`, `Host`) on every request (cached), so migrations must be applied before deploying — without them every request fails
+- Middleware matcher exempts `/unlock`, `/api/unlock`, `/join`, `/auth/google…` and the exact public files
 
 ## Global Game Invariants (DO NOT BREAK)
 - Exactly one AppState row; all clients follow `activeRunId`

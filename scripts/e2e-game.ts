@@ -11,11 +11,12 @@ import { GameError } from "../src/lib/db";
 import { exportQuizSql } from "../src/lib/publish";
 import { DEFAULT_SETTINGS, MUSIC_MAX_BYTES, resolveSettings } from "../src/lib/settings";
 import { deleteThemeMusic, getSettings, getThemeMusic, putThemeMusic, saveSettings } from "../src/lib/settings-store";
-import { issueToken, verifyToken } from "../src/lib/auth";
+import { base64urlEncodeText, issueToken, verifyToken } from "../src/lib/auth";
 import * as auth from "../src/lib/auth-store";
+import { beginSignIn, checkIdTokenClaims, finishSignIn, openState } from "../src/lib/google";
 
 // Auth reads these from process.env (wrangler secrets in production).
-process.env.HOST_PASSWORD = "e2e-host-password";
+process.env.ADMIN_EMAIL = "Boss@Example.com, second-admin@example.com";
 process.env.PLAYER_PASSWORD = "e2e-player-password";
 
 let passed = 0;
@@ -328,29 +329,91 @@ async function main() {
   // ---------- auth: signed sessions ----------
   const key = await auth.getSigningKey(db);
   check("signing key is generated once and stable", key.length === 64 && (await auth.getSigningKey(db)) === key);
-  for (const role of ["host", "player", "screen"] as const) {
-    check(`${role} token verifies as ${role}`, (await verifyToken(key, await issueToken(key, role))) === role);
+  for (const role of ["player", "screen"] as const) {
+    check(`${role} token verifies as ${role}`, (await verifyToken(key, await issueToken(key, role)))?.role === role);
   }
-  const hostToken = await issueToken(key, "host");
-  const [, issued, sig] = hostToken.split(".");
-  check("role swap rejected", (await verifyToken(key, `player.${issued}.${sig}`)) === null);
+  const hostToken = await issueToken(key, "host", "Boss@Example.com");
+  const hostSession = await verifyToken(key, hostToken);
+  check("host token carries the (lowercased) email", hostSession?.role === "host" && hostSession.email === "boss@example.com", hostSession);
+  const [, issued, , hostSig] = hostToken.split(".");
+  check("swapping the email in a host token is rejected", (await verifyToken(key, `host.${issued}.${base64urlEncodeText("mallory@example.com")}.${hostSig}`)) === null);
+  const playerSig = (await issueToken(key, "player")).split(".")[2];
+  check("role swap rejected", (await verifyToken(key, `screen.${issued}.${playerSig}`)) === null);
   check("tampered signature rejected", (await verifyToken(key, `${hostToken.slice(0, -2)}xx`)) === null);
   check("garbage rejected", (await verifyToken(key, "host")) === null && (await verifyToken(key, undefined)) === null);
+  check("host token without email rejected", (await verifyToken(key, `host.${issued}.${hostSig}`)) === null);
   const ninetyOneDays = Date.now() - 91 * 24 * 3600 * 1000;
-  check("expired token rejected", (await verifyToken(key, await issueToken(key, "player", ninetyOneDays))) === null);
-  process.env.HOST_PASSWORD = "e2e-host-password-rotated";
-  check("changing HOST_PASSWORD signs out hosts", (await verifyToken(key, hostToken)) === null);
+  check("expired token rejected", (await verifyToken(key, await issueToken(key, "player", null, ninetyOneDays))) === null);
+
+  // ---------- auth: host list ----------
+  check("super admin (ADMIN_EMAIL) is a host", (await auth.resolveRole(db, hostToken)) === "host");
+  check("second ADMIN_EMAIL entry is a host too", await auth.isHost(db, "second-admin@example.com"));
+  const guestToken = await issueToken(key, "host", "guest@example.com");
+  check("validly signed but unlisted email is not a host", (await auth.resolveRole(db, guestToken)) === null);
+  await auth.addHost(db, " Guest@Example.com ", "boss@example.com");
+  check("added host can sign in", (await auth.resolveRole(db, guestToken)) === "host");
+  check("host list stores lowercase email + who added it", JSON.stringify((await auth.listHosts(db)).map((h) => [h.email, h.addedBy])) === JSON.stringify([["guest@example.com", "boss@example.com"]]));
+  await auth.addHost(db, "guest@example.com", "boss@example.com");
+  check("adding twice is harmless", (await auth.listHosts(db)).length === 1);
+  await expectGameError("bad email rejected", () => auth.addHost(db, "not-an-email", "boss@example.com"));
+  await expectGameError("can't add a super admin to the list", () => auth.addHost(db, "boss@example.com", "boss@example.com"));
+  await expectGameError("can't remove a super admin", () => auth.removeHost(db, "BOSS@example.com"));
+  await auth.removeHost(db, "guest@example.com");
+  check("removing a host revokes their existing cookie", (await auth.resolveRole(db, guestToken)) === null);
+  check("…but not the super admin's", (await auth.resolveRole(db, hostToken)) === "host");
+
   const playerToken = await issueToken(key, "player");
-  check("…but not players", (await verifyToken(key, playerToken)) === "player");
-  process.env.HOST_PASSWORD = "e2e-host-password";
   const newKey = await auth.rotateSigningKey(db);
   check("sign-out-all invalidates every token", newKey !== key && (await verifyToken(newKey, playerToken)) === null);
-  check("old cookie fails through resolveRole too", (await auth.resolveRole(db, playerToken)) === null);
+  check("old cookie fails through resolveRole too", (await auth.resolveRole(db, playerToken)) === null && (await auth.resolveRole(db, hostToken)) === null);
+
+  // ---------- auth: Google sign-in ----------
+  const clientId = "client-123.apps.googleusercontent.com";
+  const start = await beginSignIn(newKey, clientId, "https://quiz.example", "/host");
+  const startUrl = new URL(start.url);
+  const flow = await openState(newKey, start.cookie);
+  check("sign-in cookie round-trips", flow?.from === "/host" && flow.state === startUrl.searchParams.get("state"));
+  check(
+    "Google URL asks for openid email with PKCE + nonce",
+    startUrl.origin === "https://accounts.google.com" &&
+      startUrl.searchParams.get("scope") === "openid email" &&
+      startUrl.searchParams.get("code_challenge_method") === "S256" &&
+      startUrl.searchParams.get("nonce") === flow?.nonce &&
+      startUrl.searchParams.get("redirect_uri") === "https://quiz.example/auth/google/callback"
+  );
+  check("tampered sign-in cookie rejected", (await openState(newKey, `${start.cookie.slice(0, -2)}xx`)) === null);
+  check("sign-in cookie from an old key rejected", (await openState(key, start.cookie)) === null);
+
+  const goodClaims = { iss: "https://accounts.google.com", aud: clientId, exp: Date.now() / 1000 + 600, nonce: flow!.nonce, email: "Guest@Example.com", email_verified: true };
+  const claimResult = (c: Record<string, unknown>) => {
+    const r = checkIdTokenClaims(c, clientId, flow!.nonce);
+    return "email" in r ? r.email : r.error;
+  };
+  check("valid claims → lowercased email", claimResult(goodClaims) === "guest@example.com");
+  check("wrong issuer rejected", claimResult({ ...goodClaims, iss: "https://evil.example" }) === "wrong issuer");
+  check("wrong audience rejected", claimResult({ ...goodClaims, aud: "someone-else" }) === "wrong audience");
+  check("expired ID token rejected", claimResult({ ...goodClaims, exp: Date.now() / 1000 - 1 }) === "expired");
+  check("nonce mismatch rejected", claimResult({ ...goodClaims, nonce: "replayed" }) === "nonce mismatch");
+  check("unverified email rejected", claimResult({ ...goodClaims, email_verified: false }) === "email not verified");
+
+  let tokenRequest: URLSearchParams | null = null;
+  const fakeGoogle = (async (_url: string | URL | Request, init?: RequestInit) => {
+    tokenRequest = new URLSearchParams(String(init?.body));
+    const idToken = `x.${base64urlEncodeText(JSON.stringify(goodClaims))}.sig`;
+    return new Response(JSON.stringify({ id_token: idToken }), { status: 200 });
+  }) as typeof fetch;
+  const finished = await finishSignIn({ clientId, clientSecret: "shh" }, "https://quiz.example", "auth-code", flow!, fakeGoogle);
+  check("token exchange returns the verified email", "email" in finished && finished.email === "guest@example.com", finished);
+  const sent = tokenRequest as URLSearchParams | null;
+  check("token exchange sends the PKCE verifier + secret", sent?.get("code_verifier") === flow!.verifier && sent?.get("client_secret") === "shh" && sent?.get("code") === "auth-code");
+  const googleDown = (async () => new Response("nope", { status: 400 })) as typeof fetch;
+  const failed = await finishSignIn({ clientId, clientSecret: "shh" }, "https://quiz.example", "auth-code", flow!, googleDown);
+  check("failed token exchange is an error, not a sign-in", "error" in failed);
 
   // ---------- auth: what the unlock field accepts ----------
-  check("host password → host", (await auth.authenticate(db, "e2e-host-password")) === "host");
   check("player password → player", (await auth.authenticate(db, " e2e-player-password ")) === "player");
-  check("wrong password → nothing", (await auth.authenticate(db, "e2e-host-passwor")) === null);
+  check("wrong password → nothing", (await auth.authenticate(db, "e2e-player-passwor")) === null);
+  check("an admin email is not a password", (await auth.authenticate(db, "boss@example.com")) === null);
   const joinRun = await game.startRun(db, "harry-potter", "join test");
   const joinCode = (await auth.getJoinCode(db))!;
   check("starting a game sets a 6-char join code", /^[A-HJ-NP-Z2-9]{6}$/.test(joinCode), joinCode);
