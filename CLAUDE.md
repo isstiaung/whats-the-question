@@ -1,0 +1,106 @@
+# Project: What's the Question? (multi-quiz, Cloudflare)
+
+A single-host, multi-client Jeopardy-style game with an AI quiz builder. Open source (MIT).
+Internal identifiers keep the original round names (`JEOPARDY`, `DOUBLE_JEOPARDY`, `FINAL_JEOPARDY`, `isDailyDouble`, `dailyDoubles`); user-facing text never does — see "Naming" below.
+Hosted on Cloudflare Workers (free plan) with D1; quizzes are generated locally via the `claude` CLI.
+This document is authoritative. Do not invent features not listed here.
+
+## Non-Goals (Important)
+❌ No accounts or per-user auth — TWO shared passwords (`HOST_PASSWORD` full access, `PLAYER_PASSWORD` /play only) gate the whole app
+❌ No buzzer system
+❌ No websockets (polling only)
+❌ No heavy animation — playful micro-motion only (marquee bulbs, spotlight, pop-in from the "Broadcast Night" utilities in globals.css), always gated by prefers-reduced-motion; the TV board grid stays static
+❌ No ORM at runtime (raw D1 SQL through the thin helpers in `src/lib`)
+
+## Tech Stack
+- **Framework:** Next.js 16 (App Router) deployed via `@opennextjs/cloudflare`
+- **Database:** Cloudflare D1 (SQLite). Schema in `migrations/*.sql`, applied with `wrangler d1 migrations apply`
+- **Data access:** raw D1 binding (`env.DB`) via `getDb()` in `src/lib/db.ts`. No Prisma — D1 ignores ORM transactions and the free plan's 3MB/10ms limits favor a thin layer. Multi-statement writes use `db.batch()` (atomic on D1)
+- **Styling:** Tailwind 4. Colors are CSS variables: the root layout sets every `--jq-*` var on `<html>` from the app settings (`--jq-stage/--jq-panel/--jq-line` back the `bg-stage`/`bg-panel`/`border-line` tokens; never hard-code those hexes). Game views override `--jq-accent/--jq-board/--jq-board2/--jq-final` with the running quiz's theme via `useThemeVars` unless `overrideQuizColors` is on
+- **Sync:** React Query polling. Each view polls exactly ONE endpoint (`/api/poll/board|host|play`) every `POLL_MS` (1500ms) = 40 req/min per open screen. Budget: TV + host + 8 phones ≈ 24k/hour against the free tier's 100k/day — don't add endpoints or shorten the interval
+- **State:** the db is the source of truth; no client stores beyond localStorage player identity
+
+## Domain model (see migrations/0001_init.sql)
+- **Quiz** (TEXT id = slug): title, status DRAFT|GENERATING|PUBLISHED|ARCHIVED, `theme` JSON (QuizTheme), `rules` JSON (QuizRules), genPrompt
+- **Category / Clue** (deterministic TEXT ids `quiz/r1/c0`, `quiz/r1/c0/q0`): content only, no play state
+- **GameRun** (INT id): one playthrough of a quiz — activeRound/phase/activeClueId live HERE, plus status ACTIVE|COMPLETED and endedAt. Scores are saved per run forever
+- **AppState** (singleton): `activeRunId` — the run every screen follows; `settings` JSON (AppSettings, migration 0002)
+- **Media**: host-uploaded files keyed by name (only `themeMusic`), base64 TEXT — D1 returns BLOBs as number arrays, too slow to rebuild in the Workers CPU budget. Raw cap 1.4MB (D1 row limit 2MB after base64)
+- **Player**: per-run (unique name within a run; same name rejoins)
+- **PlayedClue**: per-run played set (clues replay across runs)
+- **Submission**: per run+clue+player, status ANSWERED|SKIPPED|NO_ANSWER, isCorrect (null until judged), scoreDelta (the applied points — audit trail)
+- **Wager**: per run+clue+player — used for Daily Doubles AND Final Jeopardy
+- **GenerationJob**: AI generation bookkeeping (FULL quiz or single CLUE)
+
+## Auth (shared-key gate, two roles)
+- ONE unlock field, TWO passwords: `HOST_PASSWORD` → host role (full access); `PLAYER_PASSWORD` → player role (`/play` + `/api/poll/play` ONLY — other pages redirect to `/play`, other APIs 403). Unlocking with the player password always lands on `/play` regardless of `?from=`
+- The `jq_auth` cookie holds SHA-256 of whichever password matched; `src/middleware.ts` maps it back to a role (`resolveRole` in `src/lib/auth.ts`) on every route except `/unlock`, `/api/unlock`, and public media; no cookie = API 401, pages redirect to `/unlock?from=…`
+- Server actions re-check roles via `src/lib/server-auth.ts` (`requireHost` in host/studio actions, `requireAuth` in play actions) — middleware path-gating alone can't distinguish which action a POST invokes
+- Secret sources: `wrangler secret put HOST_PASSWORD` / `PLAYER_PASSWORD` (prod, via nodejs_compat `process.env`), `.env` (dev/preview). Unset `HOST_PASSWORD` = app locked, equal passwords = unlock 500s — fail loudly. Unset `PLAYER_PASSWORD` = only the host can unlock
+- Cookie: HttpOnly, SameSite=Lax, 90 days, `Secure` only on https (phones use plain `http://<LAN-IP>` in local dev). Rotating a password invalidates that role's cookies
+
+## Global Game Invariants (DO NOT BREAK)
+- Exactly one AppState row; all clients follow `activeRunId`
+- Only ONE live game at a time: `startRun`/`resumeRun` atomically claim `activeRunId` (single D1 batch: insert → conditional claim → rollback-delete) and throw if a different ACTIVE run is on screen; a COMPLETED run on screen does not block
+- Exactly one active clue at a time per run; a clue plays once per run
+- Phase transitions are CONDITIONAL updates (`WHERE phase = expected`) — a lost race throws; scores can never apply twice
+- Score application happens once, in `finalizeClue`, in one atomic `db.batch` that also holds the PlayedClue marker and the JUDGING → RESULT flip. A D1 batch rolls back only when a statement ERRORS (a zero-row UPDATE doesn't), so a batch that must be all-or-nothing leads with a guard statement that raises a constraint violation when the precondition fails (finalize: PlayedClue insert whose clueId is NULL unless still JUDGING, and whose PK rejects a second finalize). Never split a phase flip from the writes that depend on it into separate calls
+- `lockSubmissions` flips QUESTION → JUDGING and inserts the NO_ANSWER rows for wagerers in one batch
+- Player writes (answer, skip, wager) re-check the phase INSIDE the INSERT (`WHERE EXISTS … phase = ?`) — the JS-side phase check runs round trips earlier and the host may lock/reveal in between. Zero rows written = "too late", never a silent write into a later phase
+- Round transition is host-only; runs advance JEOPARDY → DOUBLE_JEOPARDY → FINAL_JEOPARDY → GAME_OVER
+- Final Jeopardy clues have no value — only wagers
+- Scoring is additive (multiple winners allowed); everyone answers every clue
+
+## Scoring rules
+- Regular clue: correct = +value; incorrect = −value only if `rules.penalizeIncorrect` (default FALSE — family friendly); unjudged/skipped = 0
+- Daily Double & Final Jeopardy: stake is the player's wager (missing wager = 0); correct = +wager, incorrect = −wager — always, regardless of penalizeIncorrect
+- `rules.dailyDoubles` (default TRUE): when false, Daily Double clues play as REGULAR clues (no wagering, face value, penalizeIncorrect applies, skippable) — poll payloads report `isDailyDouble: false` so no view renders DD chrome. Host-toggleable from /host (board view) and /studio; the toggle is refused while a clue is in flight so a clue's nature never changes between selectClue and finalizeClue. Final Jeopardy is unaffected
+- Wager bounds (server-enforced): DD max = max(score, round's top clue value); FJ max = max(0, score); min 0
+- At `lockSubmissions`, players who wagered but never answered get a NO_ANSWER submission the host must judge (their wager is at stake)
+- `scoreDelta` on each submission records exactly what was applied
+
+## Game flow (per run)
+- Normal: BOARD →selectClue→ QUESTION →lockSubmissions→ JUDGING →finalizeClue→ RESULT →returnToBoard→ BOARD
+- Daily Double: BOARD → WAGERING →revealQuestion→ QUESTION → … (everyone wagers individually — everyone-answers rules)
+- Final Jeopardy: BOARD →startFinalJeopardy→ WAGERING → QUESTION → JUDGING → RESULT →endGame→ GAME_OVER (FJ goes through RESULT so the answer is revealed on the TV)
+- `advanceRound` requires the round to be finished unless `force=true` ("end round early")
+- `endGame` marks the run COMPLETED but keeps screens on the final standings; `exitToLobby` detaches
+
+## Views
+- **/unlock** — shared-password gate (sets the role cookie; host returns to `?from=`, player always lands on `/play`)
+- **/** — landing links (host only; the Writers' Room card renders only in development)
+- **/settings** — host-only, works in production: app name, game terms, UI theme (presets + 7 colors, live preview, override-quiz-colors), default rules for new quizzes, theme music (upload/replace/remove via `/api/settings/music`, enabled, volume). Settings are read once per page load by the root layout (`getSettings`) and shared via `SettingsProvider` — NOT polled, so open screens update on their next load
+- **/board** — TV. BOARD=grid, WAGERING=category only (never the question), QUESTION=question, JUDGING=question+badge, RESULT=answer + per-player deltas, GAME_OVER=podium. Never shows inputs or answers early
+- **/play** — phone. ENTER NAME → WAIT → (WAGER) → ANSWER → RESULT → WAIT. One submission per clue; wagers editable until reveal; skip only on regular clues; wake-lock held; stale identity auto-logs-out; "new game starting" prompt when the host starts a different run
+- **/host** — control panel + lobby (start/resume/end runs, past-run scores) + judging (verdicts CORRECT/INCORRECT/CLEAR, stake preview, gate on all judged) + scoreboard with custom ± adjustments. The host may be playing too: the answer — and other players' answer text (QUESTION shows only who answered/skipped) — appears only from JUDGING (after lockSubmissions), and WAGERING hides the question like everywhere else
+- **/studio** — quiz builder, DEV-ONLY (middleware 404s `/api/studio` and redirects `/studio` → `/` outside development): prompt → `claude -p` generates 6×5 + 6×5 + final (+theme) → review each clue, edit or regenerate individual clues with notes → publish (validates board shape, pushes to remote D1)
+
+## AI generation (dev machine only)
+- Runs `claude -p --output-format json` via `src/lib/generation.ts`; guarded by `NODE_ENV === "development"` — the deployed Worker cannot spawn processes
+- Full-quiz jobs are fire-and-forget promises tracked in GenerationJob; single-clue regeneration is synchronous
+- Publishing from the dev machine exports the quiz as SQL and pushes it to remote D1 with `npx wrangler d1 execute jeopardy-db --remote`. The export UPSERTs the Quiz row and replaces its categories (clues cascade) — never `DELETE FROM Quiz`: GameRun references played quizzes without a cascade, so a delete fails the push. The local status flips to PUBLISHED only after the push succeeds. Publishing overwrites the remote `rules` with the studio's (including a Daily Double toggle the host changed in prod)
+
+## Development Commands
+- `npm run dev` — local dev (miniflare D1 in `.wrangler/state`; bindings via `initOpenNextCloudflareForDev`)
+- `npm run db:migrate:local` / `db:seed:local` / `db:reset:local` — local schema+seed
+- `npm run db:migrate:remote` / `db:seed:remote` — remote D1
+- `npm test` — end-to-end state-machine test (`scripts/e2e-game.ts`) against a throwaway D1 in `.wrangler/e2e` (rebuilt from migrations + seeds each run; never touches `.wrangler/state`). Run it after any change to `src/lib/game.ts` or `src/lib/queries.ts`, and add checks for new invariants there
+- `npm run preview` — OpenNext build + local Workers runtime
+- Deploys: merge to the `deploy-worker` branch — Cloudflare Workers Builds builds and deploys it. `npm run deploy` is the manual escape hatch only; do not run it unprompted
+- `wrangler.jsonc` deliberately has NO `database_id`: wrangler resolves `jeopardy-db` by name (deploys inherit the existing binding or create the db on a fresh account; `d1` commands look it up via the API). Never add the id back — it would tie forks to one account. Local D1 is keyed by name too (`.wrangler/state/.../e7352547….sqlite`)
+- Migrations are NOT applied by deploys. Every page reads `AppState.settings`, so run `npm run db:migrate:remote` BEFORE deploying code that needs a new migration
+- `seeds/0001_quizzes.sql` holds the three sample quizzes; it upserts quizzes (never `DELETE FROM Quiz`) so it's safe to re-run against a db with recorded games
+- `npm run cf-typegen` — regenerate `cloudflare-env.d.ts` after wrangler.jsonc changes
+
+## Claude Code Instructions (Important)
+- Prefer server actions for mutations; poll routes for reads
+- SQL lives in `src/lib` (game.ts = writes/state machine, queries.ts = poll payloads, studio.ts = builder reads) — keep it there
+- Fail loudly if invariants break (GameError); no placeholder UI; no TODO comments
+- The board must never receive answers outside RESULT, or question text during WAGERING; the host payload must never receive the answer — or players' answer text — before JUDGING (redaction happens server-side in queries.ts)
+- Settings: `src/lib/settings.ts` is pure and client-safe (types, defaults, presets, `resolveSettings`, `roundLabel`); `src/lib/settings-store.ts` holds D1 persistence + strict validation. Client components must never import the store (it pulls in the D1 layer)
+- Middleware matcher: exempt public files by exact name (`icon\.svg$`), never by extension pattern — a `.*\.svg` exemption also skips auth for page paths like `/studio/x.svg`
+
+## Naming (trademarks)
+- "Jeopardy!", "Daily Double" and "Final Jeopardy" are trademarks. User-facing strings (UI, page titles, default theme strings, sample seeds, AI-generated titles) must never contain them — use the host-configurable `terms` from `useSettings()` / `getSettings()` (`roundLabel(terms, round)`, `terms.wagerClue`, `terms.finalRound`). Defaults: Round One / Round Two / Final Round / Double Down
+- Descriptive use in docs ("a Jeopardy-style game") is fine; the README carries the non-affiliation notice
+- No copyrighted media in the repo (the show's music included): theme music is host-uploaded via Settings

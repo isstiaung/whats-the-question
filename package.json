@@ -1,0 +1,42 @@
+{
+  "name": "whats-the-question",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
+    "build:worker": "opennextjs-cloudflare build",
+    "deploy:worker": "opennextjs-cloudflare deploy",
+    "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
+    "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
+    "db:migrate:local": "wrangler d1 migrations apply jeopardy-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply jeopardy-db --remote",
+    "db:seed:local": "wrangler d1 execute jeopardy-db --local --file=seeds/0001_quizzes.sql",
+    "db:seed:remote": "wrangler d1 execute jeopardy-db --remote --file=seeds/0001_quizzes.sql",
+    "db:reset:local": "rm -rf .wrangler/state && npm run db:migrate:local && npm run db:seed:local",
+    "test": "rm -rf .wrangler/e2e && wrangler d1 migrations apply jeopardy-db --local --persist-to .wrangler/e2e && wrangler d1 execute jeopardy-db --local --persist-to .wrangler/e2e --file=seeds/0001_quizzes.sql && tsx scripts/e2e-game.ts"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.90.19",
+    "next": "^16.2.6",
+    "react": "19.2.3",
+    "react-dom": "19.2.3"
+  },
+  "devDependencies": {
+    "@opennextjs/cloudflare": "^1.20.1",
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "^16.2.6",
+    "tailwindcss": "^4",
+    "tsx": "^4.23.0",
+    "typescript": "^5",
+    "wrangler": "^4.110.0"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,75 @@
+"use server";
+
+import { getDb, GameError } from "@/lib/db";
+import * as game from "@/lib/game";
+import { requireHost } from "@/lib/server-auth";
+import type { ActionResult, RoundKey, Verdict } from "@/lib/types";
+
+async function wrap<T extends object>(fn: (db: D1Database) => Promise<T | void>): Promise<ActionResult<T>> {
+  try {
+    await requireHost();
+    const db = await getDb();
+    const value = await fn(db);
+    return { ok: true, ...((value ?? {}) as T) };
+  } catch (err) {
+    if (err instanceof GameError) return { ok: false, error: err.message };
+    console.error("host action failed:", err);
+    return { ok: false, error: err instanceof Error ? err.message : "Unexpected error" };
+  }
+}
+
+export async function startRun(quizId: string, label?: string): Promise<ActionResult<{ runId: number }>> {
+  return wrap(async (db) => ({ runId: await game.startRun(db, quizId, label) }));
+}
+
+export async function resumeRun(runId: number): Promise<ActionResult> {
+  return wrap((db) => game.resumeRun(db, runId));
+}
+
+export async function endGame(runId: number): Promise<ActionResult> {
+  return wrap((db) => game.endGame(db, runId));
+}
+
+export async function exitToLobby(): Promise<ActionResult> {
+  return wrap((db) => game.exitToLobby(db));
+}
+
+export async function selectClue(runId: number, clueId: string): Promise<ActionResult> {
+  return wrap((db) => game.selectClue(db, runId, clueId));
+}
+
+export async function startFinalJeopardy(runId: number): Promise<ActionResult> {
+  return wrap((db) => game.startFinalJeopardy(db, runId));
+}
+
+export async function revealQuestion(runId: number): Promise<ActionResult> {
+  return wrap((db) => game.revealQuestion(db, runId));
+}
+
+export async function lockSubmissions(runId: number): Promise<ActionResult> {
+  return wrap((db) => game.lockSubmissions(db, runId));
+}
+
+export async function judgeSubmission(runId: number, submissionId: number, verdict: Verdict): Promise<ActionResult> {
+  return wrap((db) => game.judgeSubmission(db, runId, submissionId, verdict));
+}
+
+export async function finalizeClue(runId: number): Promise<ActionResult> {
+  return wrap((db) => game.finalizeClue(db, runId));
+}
+
+export async function returnToBoard(runId: number): Promise<ActionResult> {
+  return wrap((db) => game.returnToBoard(db, runId));
+}
+
+export async function advanceRound(runId: number, force = false): Promise<ActionResult<{ newRound: RoundKey }>> {
+  return wrap(async (db) => ({ newRound: await game.advanceRound(db, runId, force) }));
+}
+
+export async function adjustScore(runId: number, playerId: number, delta: number): Promise<ActionResult> {
+  return wrap((db) => game.adjustScore(db, runId, playerId, delta));
+}
+
+export async function setDailyDoubles(quizId: string, enabled: boolean): Promise<ActionResult> {
+  return wrap((db) => game.setDailyDoubles(db, quizId, enabled));
+}

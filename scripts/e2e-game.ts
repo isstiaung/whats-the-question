@@ -1,0 +1,368 @@
+// End-to-end state-machine test against an ISOLATED local D1 (.wrangler/e2e),
+// so it never touches the dev database under .wrangler/state.
+// Run: npm test   (rebuilds .wrangler/e2e from migrations + seeds, then runs this)
+// Exercises: run lifecycle, everyone-answers scoring, daily-double wagers,
+// no-answer wagerers, penalize rules, race guards, batch atomicity, final
+// jeopardy, redaction.
+import { getPlatformProxy } from "wrangler";
+import * as game from "../src/lib/game";
+import { pollBoard, pollHost, pollPlay } from "../src/lib/queries";
+import { GameError } from "../src/lib/db";
+import { exportQuizSql } from "../src/lib/publish";
+import { DEFAULT_SETTINGS, MUSIC_MAX_BYTES, resolveSettings } from "../src/lib/settings";
+import { deleteThemeMusic, getSettings, getThemeMusic, putThemeMusic, saveSettings } from "../src/lib/settings-store";
+
+let passed = 0;
+const failures: string[] = [];
+
+function check(name: string, cond: boolean, detail?: unknown) {
+  if (cond) {
+    passed++;
+  } else {
+    failures.push(`${name}${detail !== undefined ? ` — got: ${JSON.stringify(detail)}` : ""}`);
+    console.error(`  ✗ ${name}`, detail ?? "");
+  }
+}
+
+async function expectGameError(name: string, fn: () => Promise<unknown>) {
+  try {
+    await fn();
+    check(name, false, "no error thrown");
+  } catch (err) {
+    check(name, err instanceof GameError, err instanceof Error ? err.message : err);
+  }
+}
+
+async function main() {
+  // `wrangler … --persist-to .wrangler/e2e` stores under .wrangler/e2e/v3.
+  const proxy = await getPlatformProxy<{ DB: D1Database }>({
+    configPath: "wrangler.jsonc",
+    persist: { path: ".wrangler/e2e/v3" },
+  });
+  const db = proxy.env.DB;
+
+  const score = async (playerId: number) =>
+    (await db.prepare("SELECT score FROM Player WHERE id = ?").bind(playerId).first<{ score: number }>())!.score;
+
+  // ---------- lifecycle ----------
+  await expectGameError("join before any run", () => game.joinRun(db, "Early"));
+  const runId = await game.startRun(db, "harry-potter", "test night");
+  check("startRun follows the run", (await game.getFollowedRunId(db)) === runId);
+  await expectGameError("cannot start run for unknown quiz", () => game.startRun(db, "nope"));
+
+  const alice = await game.joinRun(db, "Alice");
+  const bob = await game.joinRun(db, "Bob");
+  const cara = await game.joinRun(db, "Cara");
+  check("join assigns distinct players", new Set([alice.playerId, bob.playerId, cara.playerId]).size === 3);
+  const rejoin = await game.joinRun(db, "  Alice ");
+  check("rejoin by name returns same player", rejoin.playerId === alice.playerId);
+
+  const stalePoll = await pollPlay(db, 999999);
+  check("pollPlay flags unknown player", stalePoll.playerNotFound === true);
+
+  // ---------- regular clue: penalizeIncorrect defaults FALSE ----------
+  const regular = await db
+    .prepare(
+      `SELECT cl.id, cl.value FROM Clue cl JOIN Category c ON c.id = cl.categoryId
+       WHERE c.quizId = 'harry-potter' AND c.round = 'JEOPARDY' AND cl.isDailyDouble = 0 ORDER BY cl.id LIMIT 1`
+    )
+    .first<{ id: string; value: number }>();
+  if (!regular) throw new Error("no regular clue found");
+
+  await expectGameError("cannot answer during BOARD", () => game.submitAnswer(db, runId, alice.playerId, regular.id, "early"));
+  await game.selectClue(db, runId, regular.id);
+  await expectGameError("cannot select while clue active", () => game.selectClue(db, runId, regular.id));
+
+  const boardDuringQuestion = await pollBoard(db);
+  check("board sees question during QUESTION", boardDuringQuestion.activeClue?.question !== null);
+  check("board has no answer during QUESTION", boardDuringQuestion.revealAnswer === null);
+
+  await game.submitAnswer(db, runId, alice.playerId, regular.id, "right answer");
+  await game.submitAnswer(db, runId, bob.playerId, regular.id, "wrong answer");
+  await game.skipClue(db, runId, cara.playerId, regular.id);
+  await expectGameError("double submission rejected", () => game.submitAnswer(db, runId, alice.playerId, regular.id, "again"));
+
+  const hostQuestion = await pollHost(db);
+  check("host has no answer during QUESTION", hostQuestion.activeClueFull?.answer === null);
+  check(
+    "host sees who answered but not what during QUESTION",
+    hostQuestion.submissions.length === 3 && hostQuestion.submissions.every((s) => s.answerText === null),
+    hostQuestion.submissions.map((s) => s.answerText)
+  );
+  await game.lockSubmissions(db, runId);
+  await expectGameError("answer after lock rejected", () => game.submitAnswer(db, runId, cara.playerId, regular.id, "too late"));
+  const hostJudging = await pollHost(db);
+  check("host sees answer from JUDGING", typeof hostJudging.activeClueFull?.answer === "string");
+  check("host sees 3 submissions", hostJudging.submissions.length === 3, hostJudging.submissions.length);
+  const subAlice = hostJudging.submissions.find((s) => s.playerId === alice.playerId)!;
+  const subBob = hostJudging.submissions.find((s) => s.playerId === bob.playerId)!;
+  const subCara = hostJudging.submissions.find((s) => s.playerId === cara.playerId)!;
+  check("skip has SKIPPED status", subCara.status === "SKIPPED");
+
+  await game.judgeSubmission(db, runId, subAlice.id, "CORRECT");
+  await game.judgeSubmission(db, runId, subBob.id, "CORRECT");
+  await game.judgeSubmission(db, runId, subBob.id, "INCORRECT"); // re-judge before finalize is fine
+
+  // Concurrent finalize: exactly one may win.
+  const race = await Promise.allSettled([game.finalizeClue(db, runId), game.finalizeClue(db, runId)]);
+  const wins = race.filter((r) => r.status === "fulfilled").length;
+  check("double-finalize applies exactly once", wins === 1, race.map((r) => r.status));
+
+  check("alice +value", (await score(alice.playerId)) === regular.value);
+  check("bob unpenalized (rules off)", (await score(bob.playerId)) === 0, await score(bob.playerId));
+  check("cara skipped = 0", (await score(cara.playerId)) === 0);
+
+  const resultBoard = await pollBoard(db);
+  check("RESULT reveals answer", typeof resultBoard.revealAnswer === "string" && resultBoard.revealAnswer.length > 0);
+  check("RESULT includes per-player deltas", resultBoard.results?.length === 3);
+  const alicePlay = await pollPlay(db, alice.playerId);
+  check("player sees applied scoreDelta", alicePlay.me?.submission?.scoreDelta === regular.value);
+
+  await game.returnToBoard(db, runId);
+  await expectGameError("returnToBoard twice rejected", () => game.returnToBoard(db, runId));
+  check("clue marked played once", (await pollHost(db)).categories.flatMap((c) => c.clues).find((c) => c.id === regular.id)?.isPlayed === true);
+  await expectGameError("replay of played clue rejected", () => game.selectClue(db, runId, regular.id));
+
+  // ---------- daily double: wagers are the stake ----------
+  const dd = await db
+    .prepare(
+      `SELECT cl.id, cl.value FROM Clue cl JOIN Category c ON c.id = cl.categoryId
+       WHERE c.quizId = 'harry-potter' AND c.round = 'JEOPARDY' AND cl.isDailyDouble = 1 LIMIT 1`
+    )
+    .first<{ id: string; value: number }>();
+  if (!dd) throw new Error("no daily double found");
+
+  await game.selectClue(db, runId, dd.id);
+  const boardWagering = await pollBoard(db);
+  check("board hides question during WAGERING", boardWagering.activeClue?.question === null);
+  check("board shows DD flag", boardWagering.activeClue?.isDailyDouble === true);
+  const hostWagering = await pollHost(db);
+  // The host may be playing: no answer before JUDGING, no question during WAGERING.
+  check("host has no answer during WAGERING", hostWagering.activeClueFull?.answer === null, hostWagering.activeClueFull?.answer);
+  check("host has no question during WAGERING", hostWagering.activeClueFull?.question === null);
+
+  const aliceScore = await score(alice.playerId); // = regular.value
+  const alicePlayWager = await pollPlay(db, alice.playerId);
+  check("maxWager = max(score, 1000)", alicePlayWager.me?.maxWager === Math.max(aliceScore, 1000), alicePlayWager.me?.maxWager);
+  await expectGameError("over-max wager rejected", () => game.submitWager(db, runId, alice.playerId, dd.id, Math.max(aliceScore, 1000) + 1));
+  await expectGameError("negative wager rejected", () => game.submitWager(db, runId, alice.playerId, dd.id, -5));
+  await game.submitWager(db, runId, alice.playerId, dd.id, 300);
+  await game.submitWager(db, runId, alice.playerId, dd.id, 700); // re-wager allowed pre-reveal
+  await game.submitWager(db, runId, bob.playerId, dd.id, 1000); // bob at $0 can still wager up to round max
+  await game.submitWager(db, runId, cara.playerId, dd.id, 400); // cara will never answer
+  await expectGameError("cannot skip a wager clue", () => game.skipClue(db, runId, alice.playerId, dd.id));
+
+  await game.revealQuestion(db, runId);
+  await expectGameError("wagering closed after reveal", () => game.submitWager(db, runId, alice.playerId, dd.id, 100));
+  await game.submitAnswer(db, runId, alice.playerId, dd.id, "dd right");
+  await game.submitAnswer(db, runId, bob.playerId, dd.id, "dd wrong");
+  // cara wagered 400 and never answers
+  await game.lockSubmissions(db, runId);
+
+  const ddJudging = await pollHost(db);
+  const caraRow = ddJudging.submissions.find((s) => s.playerId === cara.playerId);
+  check("no-answer wagerer surfaces as NO_ANSWER", caraRow?.status === "NO_ANSWER" && caraRow.wager === 400, caraRow);
+  await game.judgeSubmission(db, runId, ddJudging.submissions.find((s) => s.playerId === alice.playerId)!.id, "CORRECT");
+  await game.judgeSubmission(db, runId, ddJudging.submissions.find((s) => s.playerId === bob.playerId)!.id, "INCORRECT");
+  await game.judgeSubmission(db, runId, caraRow!.id, "INCORRECT");
+  await game.finalizeClue(db, runId);
+
+  check("alice +wager 700", (await score(alice.playerId)) === aliceScore + 700, await score(alice.playerId));
+  check("bob -wager 1000 (wager clues always penalize)", (await score(bob.playerId)) === -1000, await score(bob.playerId));
+  check("cara loses unanswered wager 400", (await score(cara.playerId)) === -400, await score(cara.playerId));
+  await game.returnToBoard(db, runId);
+
+  // ---------- atomicity: lock + finalize are single batches ----------
+  const atom = await db
+    .prepare(
+      `SELECT cl.id, cl.value FROM Clue cl JOIN Category c ON c.id = cl.categoryId
+       WHERE c.quizId = 'harry-potter' AND c.round = 'JEOPARDY' AND cl.isDailyDouble = 0 ORDER BY cl.id LIMIT 1 OFFSET 1`
+    )
+    .first<{ id: string; value: number }>();
+  if (!atom) throw new Error("no second regular clue found");
+  await game.selectClue(db, runId, atom.id);
+  await game.submitAnswer(db, runId, alice.playerId, atom.id, "atomic answer");
+  const lockRace = await Promise.allSettled([game.lockSubmissions(db, runId), game.lockSubmissions(db, runId)]);
+  check("double-lock has exactly one winner", lockRace.filter((r) => r.status === "fulfilled").length === 1, lockRace.map((r) => r.status));
+  const atomSub = (await pollHost(db)).submissions.find((s) => s.playerId === alice.playerId)!;
+  await game.judgeSubmission(db, runId, atomSub.id, "CORRECT");
+
+  // Force the batch's guard insert to fail (PlayedClue marker already present):
+  // the whole finalize must roll back — no phase flip, no score, no audit delta.
+  await db.prepare("INSERT INTO PlayedClue (runId, clueId, playedAt) VALUES (?, ?, ?)").bind(runId, atom.id, Date.now()).run();
+  const aliceBeforeAtom = await score(alice.playerId);
+  await expectGameError("finalize aborts when its guard insert conflicts", () => game.finalizeClue(db, runId));
+  check("aborted finalize applied no score", (await score(alice.playerId)) === aliceBeforeAtom, await score(alice.playerId));
+  check("aborted finalize left phase JUDGING", (await game.getRun(db, runId))!.phase === "JUDGING");
+  const atomDelta = await db.prepare("SELECT scoreDelta FROM Submission WHERE id = ?").bind(atomSub.id).first<{ scoreDelta: number | null }>();
+  check("aborted finalize wrote no scoreDelta", atomDelta?.scoreDelta === null, atomDelta);
+  await db.prepare("DELETE FROM PlayedClue WHERE runId = ? AND clueId = ?").bind(runId, atom.id).run();
+  await game.finalizeClue(db, runId);
+  check("retried finalize applies the score", (await score(alice.playerId)) === aliceBeforeAtom + atom.value);
+  await game.returnToBoard(db, runId);
+
+  // ---------- round advancement guards ----------
+  await expectGameError("advance blocked with clues left", () => game.advanceRound(db, runId));
+  const advanced = await game.advanceRound(db, runId, true);
+  check("forced advance → DOUBLE_JEOPARDY", advanced === "DOUBLE_JEOPARDY");
+  await game.advanceRound(db, runId, true);
+  check("now FINAL_JEOPARDY", (await game.getRun(db, runId))!.activeRound === "FINAL_JEOPARDY");
+
+  // ---------- final jeopardy ----------
+  await game.startFinalJeopardy(db, runId);
+  const fjPlay = await pollPlay(db, alice.playerId);
+  check("FJ maxWager = max(0, score)", fjPlay.me?.maxWager === Math.max(0, await score(alice.playerId)), fjPlay.me?.maxWager);
+  const bobFj = await pollPlay(db, bob.playerId);
+  check("negative player FJ maxWager = 0", bobFj.me?.maxWager === 0, bobFj.me?.maxWager);
+  const fjClueId = (await game.getRun(db, runId))!.activeClueId!;
+  await game.submitWager(db, runId, alice.playerId, fjClueId, 500);
+  await game.submitWager(db, runId, bob.playerId, fjClueId, 0);
+  await game.revealQuestion(db, runId);
+  await game.submitAnswer(db, runId, alice.playerId, fjClueId, "fj right");
+  await game.submitAnswer(db, runId, bob.playerId, fjClueId, "fj wrong");
+  await game.lockSubmissions(db, runId);
+  const fjHost = await pollHost(db);
+  await game.judgeSubmission(db, runId, fjHost.submissions.find((s) => s.playerId === alice.playerId)!.id, "CORRECT");
+  await game.judgeSubmission(db, runId, fjHost.submissions.find((s) => s.playerId === bob.playerId)!.id, "INCORRECT");
+  const aliceBefore = await score(alice.playerId);
+  await game.finalizeClue(db, runId);
+  check("FJ correct +wager", (await score(alice.playerId)) === aliceBefore + 500);
+  check("FJ wrong -0 (wagered 0)", (await score(bob.playerId)) === -1000);
+  const fjResult = await pollBoard(db);
+  check("FJ goes through RESULT with answer revealed", fjResult.run?.phase === "RESULT" && !!fjResult.revealAnswer);
+  await game.returnToBoard(db, runId);
+  await expectGameError("played Final Jeopardy cannot restart", () => game.startFinalJeopardy(db, runId));
+
+  await game.endGame(db, runId);
+  const done = await game.getRun(db, runId);
+  check("endGame → COMPLETED + GAME_OVER + endedAt", done!.status === "COMPLETED" && done!.activeRound === "GAME_OVER" && !!done!.endedAt);
+  check("screens still follow the finished run", (await game.getFollowedRunId(db)) === runId);
+  const overBoard = await pollBoard(db);
+  check("board shows completed run", overBoard.run?.status === "COMPLETED");
+  await expectGameError("actions on completed run rejected", () => game.selectClue(db, runId, dd.id));
+  await expectGameError("cannot join a completed run", () => game.joinRun(db, "Late"));
+
+  // ---------- scores are saved per run / replays ----------
+  const run2 = await game.startRun(db, "harry-potter", "replay");
+  check("same quiz replays in a fresh run", run2 !== runId);
+  const alice2 = await game.joinRun(db, "Alice");
+  check("fresh run = fresh player + score 0", alice2.playerId !== alice.playerId && (await score(alice2.playerId)) === 0);
+  await game.selectClue(db, run2, regular.id); // played in run 1, fresh here
+  check("played-set is per run", (await game.getRun(db, run2))!.activeClueId === regular.id);
+  const hostLobbyCheck = await pollHost(db);
+  check("old run scores preserved", (await score(alice.playerId)) === aliceBefore + 500);
+  check("host poll has no lobby mid-game", hostLobbyCheck.lobby === null);
+
+  // ---------- one live game at a time ----------
+  const runCount = async () => (await db.prepare("SELECT COUNT(*) AS n FROM GameRun").first<{ n: number }>())!.n;
+  const runsBefore = await runCount();
+  await expectGameError("second host cannot start while a game is live", () => game.startRun(db, "kollywood"));
+  check("blocked start leaves no orphan run", (await runCount()) === runsBefore, await runCount());
+  check("blocked start did not steal the screens", (await game.getFollowedRunId(db)) === run2);
+
+  // finished games stay in the lobby history with their scores
+  await game.endGame(db, run2);
+  const lobbyHost = await pollHost(db);
+  check("lobby appears when game over", lobbyHost.lobby !== null);
+  const pastLabels = lobbyHost.lobby!.pastRuns.map((r) => r.run.label);
+  check("past runs listed", pastLabels.includes("test night") && pastLabels.includes("replay"), pastLabels);
+  const firstNight = lobbyHost.lobby!.pastRuns.find((r) => r.run.label === "test night")!;
+  check("past run scores intact", firstNight.players.find((p) => p.name === "Alice")?.score === aliceBefore + 500);
+
+  // A finished game on screen does NOT block the next one.
+  const run3 = await game.startRun(db, "bollywood", "guard test A");
+  check("start allowed once the previous game ended", (await game.getFollowedRunId(db)) === run3);
+  await game.exitToLobby(db);
+  const run4 = await game.startRun(db, "kollywood", "guard test B"); // run3 ACTIVE but off-screen — allowed
+  check("start allowed when live run is off screen", (await game.getFollowedRunId(db)) === run4);
+  await expectGameError("resume of another run blocked while a game is live", () => game.resumeRun(db, run3));
+  await game.resumeRun(db, run4); // resuming the on-screen run itself is a no-op, not an error
+  check("self-resume keeps the screens", (await game.getFollowedRunId(db)) === run4);
+  await game.endGame(db, run4);
+  await game.resumeRun(db, run3); // finished game on screen → resume allowed
+  check("resume allowed once the live game ended", (await game.getFollowedRunId(db)) === run3);
+  await game.endGame(db, run3);
+
+  // Two hosts racing "Start game" on an empty lobby: exactly one wins, no orphans.
+  await game.exitToLobby(db);
+  const preRace = await runCount();
+  const raceStart = await Promise.allSettled([game.startRun(db, "harry-potter"), game.startRun(db, "bollywood")]);
+  const raceWins = raceStart.filter((r) => r.status === "fulfilled");
+  check("concurrent double-start has exactly one winner", raceWins.length === 1, raceStart.map((r) => r.status));
+  check("double-start creates exactly one run", (await runCount()) === preRace + 1, (await runCount()) - preRace);
+  const raceWinner = (raceWins[0] as PromiseFulfilledResult<number>).value;
+  check("winner owns the screens", (await game.getFollowedRunId(db)) === raceWinner);
+  await game.endGame(db, raceWinner);
+
+  // ---------- re-publishing a quiz that has recorded games ----------
+  // The studio pushes exportQuizSql to remote D1; GameRun rows reference the
+  // quiz, so the export must update it in place rather than delete it.
+  const clueCount = async () =>
+    (await db
+      .prepare("SELECT COUNT(*) AS n FROM Clue cl JOIN Category c ON c.id = cl.categoryId WHERE c.quizId = 'harry-potter'")
+      .first<{ n: number }>())!.n;
+  const cluesBefore = await clueCount();
+  const hpRuns = async () => (await db.prepare("SELECT COUNT(*) AS n FROM GameRun WHERE quizId = 'harry-potter'").first<{ n: number }>())!.n;
+  const runsBeforePublish = await hpRuns();
+  check("harry-potter has recorded games", runsBeforePublish > 0);
+  let republishError: unknown = null;
+  try {
+    await db.exec(await exportQuizSql(db, "harry-potter"));
+  } catch (err) {
+    republishError = err instanceof Error ? err.message : err;
+  }
+  check("re-publishing a played quiz succeeds", republishError === null, republishError);
+  check("re-publish keeps every clue", (await clueCount()) === cluesBefore, await clueCount());
+  check("re-publish keeps game history", (await hpRuns()) === runsBeforePublish);
+
+  await game.exitToLobby(db);
+  check("exitToLobby detaches", (await game.getFollowedRunId(db)) === null);
+  check("board idles with no run", (await pollBoard(db)).run === null);
+
+  // ---------- settings ----------
+  const fresh = await getSettings(db);
+  check("fresh install resolves default settings", fresh.appName === DEFAULT_SETTINGS.appName && fresh.musicFile === null);
+  const custom = {
+    ...DEFAULT_SETTINGS,
+    appName: "  Smith Family Trivia  ",
+    terms: { ...DEFAULT_SETTINGS.terms, wagerClue: "Daily Double" },
+    theme: { ...DEFAULT_SETTINGS.theme, accent: "#22D3EE" },
+    defaultRules: { penalizeIncorrect: true, dailyDoubles: false },
+  };
+  await saveSettings(db, custom);
+  const reread = await getSettings(db);
+  check("settings round-trip (trimmed, hex lowercased)", reread.appName === "Smith Family Trivia" && reread.theme.accent === "#22d3ee");
+  check("custom terms persist", reread.terms.wagerClue === "Daily Double" && reread.terms.round1 === DEFAULT_SETTINGS.terms.round1);
+  await expectGameError("empty app name rejected", () => saveSettings(db, { ...custom, appName: "  " }));
+  await expectGameError("bad color rejected", () => saveSettings(db, { ...custom, theme: { ...custom.theme, stage: "red" } }));
+  await expectGameError("volume out of range rejected", () => saveSettings(db, { ...custom, music: { enabled: true, volume: 3 } }));
+  check("rejected saves leave settings unchanged", (await getSettings(db)).appName === "Smith Family Trivia");
+  check("garbage JSON resolves to defaults", resolveSettings("{nope").appName === DEFAULT_SETTINGS.appName);
+  check("partial JSON keeps the rest default", resolveSettings('{"terms":{"round1":"Warm-up"}}').terms.finalRound === DEFAULT_SETTINGS.terms.finalRound);
+
+  const bytes = new Uint8Array(250_000).map((_, i) => i % 251);
+  await putThemeMusic(db, { name: "theme.mp3", mime: "audio/mpeg", bytes });
+  const track = await getThemeMusic(db);
+  check("music round-trips byte-for-byte", !!track && track.size === bytes.length && track.bytes.every((b, i) => b === bytes[i]));
+  check("settings report the uploaded track", (await getSettings(db)).musicFile?.name === "theme.mp3");
+  const bigBytes = new Uint8Array(MUSIC_MAX_BYTES);
+  await putThemeMusic(db, { name: "max.mp3", mime: "audio/mpeg", bytes: bigBytes });
+  check("max-size track fits in a D1 row", (await getThemeMusic(db))?.size === MUSIC_MAX_BYTES);
+  await expectGameError("oversized track rejected", () => putThemeMusic(db, { name: "big.mp3", mime: "audio/mpeg", bytes: new Uint8Array(MUSIC_MAX_BYTES + 1) }));
+  await expectGameError("non-audio rejected", () => putThemeMusic(db, { name: "x.txt", mime: "text/plain", bytes }));
+  await deleteThemeMusic(db);
+  check("music removed", (await getThemeMusic(db)) === null && (await getSettings(db)).musicFile === null);
+
+  await proxy.dispose();
+
+  console.log(`\n${passed} checks passed, ${failures.length} failed`);
+  if (failures.length) {
+    console.error("FAILURES:\n" + failures.map((f) => `  - ${f}`).join("\n"));
+    process.exit(1);
+  }
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

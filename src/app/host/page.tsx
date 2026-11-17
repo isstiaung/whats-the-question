@@ -1,0 +1,154 @@
+"use client";
+
+import { useHostData } from "@/hooks/useHostData";
+import { useAudioPlayback } from "@/hooks/useAudioPlayback";
+import { useThemeVars } from "@/providers/SettingsProvider";
+import {
+  GameHeader,
+  GameOverPanel,
+  HostBoardGrid,
+  HostLobby,
+  JudgingPhaseView,
+  QuestionPhaseView,
+  ResultPhaseView,
+  Scoreboard,
+  WageringPhaseView,
+} from "@/components/host";
+
+/** The app theme's stage color (set on <html> by the root layout). */
+const STAGE = "var(--jq-stage)";
+
+export default function HostPage() {
+  const {
+    data,
+    run,
+    quiz,
+    theme,
+    rules,
+    categories,
+    players,
+    submissions,
+    results,
+    activeClue,
+    wagerCount,
+    answeredCount,
+    unplayedCount,
+    lobby,
+    phase,
+    isBoardPhase,
+    isWageringPhase,
+    isQuestionPhase,
+    isJudgingPhase,
+    isResultPhase,
+    isGameOver,
+  } = useHostData();
+
+  // Theme music (if the host uploaded one in Settings) while players are answering.
+  useAudioPlayback(isQuestionPhase);
+
+  const cssVars = useThemeVars(quiz ? theme : null);
+
+  // Round-tinted page background derived from the quiz theme; the plain stage
+  // for chrome (lobby, game over). Matches the old blue/red/purple tinting.
+  const background =
+    !run || isGameOver
+      ? STAGE
+      : run.activeRound === "JEOPARDY"
+        ? `color-mix(in srgb, var(--jq-board) 25%, ${STAGE})`
+        : run.activeRound === "DOUBLE_JEOPARDY"
+          ? `color-mix(in srgb, var(--jq-board2) 25%, ${STAGE})`
+          : `color-mix(in srgb, var(--jq-final) 25%, ${STAGE})`;
+
+  return (
+    <div className="min-h-screen text-white" style={{ ...cssVars, backgroundColor: background }}>
+      {!data ? (
+        <div className="flex h-screen items-center justify-center">
+          <div className="text-center">
+            <div className="mx-auto mb-4 h-12 w-12 animate-spin rounded-full border-b-2 border-[var(--jq-accent)]" />
+            <p className="font-mono text-[11px] uppercase tracking-[0.25em] text-slate-400">Cueing the control room…</p>
+          </div>
+        </div>
+      ) : run ? (
+        <div className="flex h-screen flex-col">
+          <GameHeader
+            title={theme.title}
+            label={run.label}
+            activeRound={run.activeRound}
+            phase={run.phase}
+            runId={run.id}
+            isGameOver={isGameOver}
+          />
+
+          <div className="flex min-h-0 flex-1">
+            <main className="min-w-0 flex-1 overflow-y-auto p-6">
+              {isGameOver ? (
+                <div className="mx-auto max-w-5xl space-y-10">
+                  <GameOverPanel players={players} theme={theme} />
+                  {lobby && <HostLobby lobby={lobby} embedded />}
+                </div>
+              ) : (
+                <>
+                  {isBoardPhase && (
+                    <HostBoardGrid
+                      runId={run.id}
+                      quizId={run.quizId}
+                      categories={categories}
+                      activeRound={run.activeRound}
+                      unplayedCount={unplayedCount}
+                      dailyDoubles={rules.dailyDoubles}
+                    />
+                  )}
+                  {isWageringPhase && activeClue && (
+                    <WageringPhaseView
+                      runId={run.id}
+                      activeClue={activeClue}
+                      wagerCount={wagerCount}
+                      playerCount={players.length}
+                    />
+                  )}
+                  {isQuestionPhase && activeClue && (
+                    <QuestionPhaseView
+                      runId={run.id}
+                      activeClue={activeClue}
+                      submissions={submissions}
+                      answeredCount={answeredCount}
+                      playerCount={players.length}
+                    />
+                  )}
+                  {isJudgingPhase && activeClue && (
+                    <JudgingPhaseView runId={run.id} activeClue={activeClue} submissions={submissions} rules={rules} />
+                  )}
+                  {isResultPhase && (
+                    <ResultPhaseView
+                      runId={run.id}
+                      activeClue={activeClue}
+                      revealAnswer={data.revealAnswer}
+                      results={results}
+                    />
+                  )}
+                  {(isWageringPhase || isQuestionPhase || isJudgingPhase) && !activeClue && (
+                    <p className="text-center font-semibold text-red-400">
+                      Invariant broken: {phase} phase with no active clue.
+                    </p>
+                  )}
+                </>
+              )}
+            </main>
+
+            {!isGameOver && (
+              <aside className="w-72 shrink-0 overflow-y-auto border-l border-line bg-panel p-4">
+                <Scoreboard runId={run.id} players={players} activeClueValue={activeClue?.value ?? null} />
+              </aside>
+            )}
+          </div>
+        </div>
+      ) : lobby ? (
+        <HostLobby lobby={lobby} />
+      ) : (
+        <div className="flex h-screen items-center justify-center">
+          <p className="font-semibold text-red-400">Invariant broken: no run and no lobby data.</p>
+        </div>
+      )}
+    </div>
+  );
+}
