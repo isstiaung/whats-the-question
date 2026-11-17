@@ -253,7 +253,7 @@ function ColorField({ label, value, onChange }: { label: string; value: string; 
         value={value}
         onChange={(e) => onChange(e.target.value)}
         aria-label={label}
-        className="h-8 w-10 shrink-0 cursor-pointer rounded border-0 bg-transparent p-0"
+        className="h-8 w-10 shrink-0 rounded border-0 bg-transparent p-0"
       />
       <span className="flex-1 text-sm text-slate-300">{label}</span>
       <code className="font-mono text-xs text-slate-500">{value}</code>
