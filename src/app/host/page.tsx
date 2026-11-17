@@ -77,6 +77,8 @@ export default function HostPage() {
             phase={run.phase}
             runId={run.id}
             isGameOver={isGameOver}
+            joinCode={data.joinCode}
+            joinOverlay={data.joinOverlay}
           />
 
           <div className="flex min-h-0 flex-1">
