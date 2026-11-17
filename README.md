@@ -41,13 +41,14 @@ Prerequisites: Node 22+. A Cloudflare account isn't needed to run locally.
 
 ```bash
 npm install
-cp .env.example .env        # then set HOST_PASSWORD and PLAYER_PASSWORD
+cp .env.example .env        # then set ADMIN_EMAIL (your Google account)
 npm run db:migrate:local    # create the schema in a local D1 (.wrangler/state)
 npm run db:seed:local       # load the three sample quizzes
 npm run dev                 # http://localhost:3000
 ```
 
-Open `/host` to start a game and `/board` on the TV, then scan the QR code on
+Locally you don't need Google set up: the unlock page offers **Sign in as admin
+(dev mode)** on `http://localhost`. Open `/host` to start a game and `/board` on the TV, then scan the QR code on
 the TV with your phone. For phones on your Wi-Fi, open the TV page at
 `http://<your-computer's-LAN-IP>:3000/board` so the QR code points somewhere
 phones can reach.
@@ -58,8 +59,10 @@ phones can reach.
 2. `npm run deploy`. On the first deploy, Wrangler creates a D1 database named
    `jeopardy-db` in your account and binds it. No IDs to copy: `wrangler.jsonc`
    refers to the database by name only.
-3. Password: `npx wrangler secret put HOST_PASSWORD` (optionally
-   `PLAYER_PASSWORD` too; phones normally join by QR code).
+3. Host sign-in: set up Google sign-in (below), then
+   `npx wrangler secret put ADMIN_EMAIL`, `GOOGLE_CLIENT_ID` and
+   `GOOGLE_CLIENT_SECRET`. Optionally `PLAYER_PASSWORD` too; phones normally
+   join by QR code.
 4. Schema and sample quizzes:
 
    ```bash
@@ -85,15 +88,19 @@ using; phones keep polling until they're closed.
 
 ## Signing in
 
-One unlock screen takes either a password or a code. Sessions are signed
-cookies that last 90 days.
+Hosts sign in with Google; there's no host password. Phones and the TV use
+codes. Sessions are signed cookies that last 90 days.
 
 | Device | How it gets in | What it can reach |
 | --- | --- | --- |
-| **Host** | `HOST_PASSWORD` | Everything: TV, host controls, Settings, Studio (in dev) |
+| **Host** | **Sign in with Google**, if the account is a super admin or on the host list | Everything: TV, host controls, Settings, Studio (in dev) |
 | **Phones** | Scan the QR code on the TV (or type its 6-character code), or `PLAYER_PASSWORD` | `/play` only |
-| **TV** | A one-time pairing code from **Settings → Devices** (or the host password) | `/board` only |
+| **TV** | A one-time pairing code from **Settings → Devices** | `/board` only |
 
+- **Super admins** are the Google accounts in the `ADMIN_EMAIL` secret
+  (comma-separated for more than one). Only they see **Settings → Hosts**, where
+  they add and remove the accounts that can host. Removing someone signs them
+  out within seconds. Anyone else who signs in with Google is turned away.
 - **Joining a game:** while a game is live, the TV shows a QR code and the host
   screen shows the same code. A new code is made for every game, and the host
   can make another at any time. Phones that already joined stay in. **Show on
@@ -103,15 +110,33 @@ cookies that last 90 days.
   on the TV's unlock screen. It works once, within 10 minutes. A paired TV
   can't reach the host controls, so the remote can't end your game.
 - **Sign out all devices** (Settings → Devices) signs out every phone, TV and
-  host browser except the one you click it from. Changing `HOST_PASSWORD` signs
-  out host devices.
-- **Guessing is rate limited:** 10 wrong passwords or codes from one network
-  locks that network out for 10 minutes. Use a host password nobody could guess.
+  host browser except the one you click it from.
+- **Guessing is rate limited:** 10 wrong codes from one network locks that
+  network out for 10 minutes.
 - `PLAYER_PASSWORD` is optional. Without it, phones join only with the code.
 
-Secrets: `npx wrangler secret put HOST_PASSWORD` (and `PLAYER_PASSWORD` if you
-want it) in production, or `.env` locally. If `HOST_PASSWORD` isn't set, the
-app stays locked and says so. The cookie-signing key is generated
+### Setting up Google sign-in
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a
+   project (or pick one).
+2. **APIs & Services → OAuth consent screen**: choose *External*, fill in the
+   app name and your email, and add the scopes `openid` and `email`. Then
+   **Publish app**. With only these basic scopes, Google doesn't need to review
+   it. (Left in *Testing*, only the test users you list can sign in.)
+3. **APIs & Services → Credentials → Create credentials → OAuth client ID**,
+   type *Web application*. Under **Authorized redirect URIs** add
+   `https://<your-site>/auth/google/callback` (and
+   `http://localhost:3000/auth/google/callback` to use Google locally too).
+4. Copy the client ID and secret into the Worker:
+
+   ```bash
+   npx wrangler secret put GOOGLE_CLIENT_ID
+   npx wrangler secret put GOOGLE_CLIENT_SECRET
+   npx wrangler secret put ADMIN_EMAIL     # your Google account
+   ```
+
+If `ADMIN_EMAIL` or the Google secrets are missing, the unlock page says so
+instead of showing the sign-in button. The cookie-signing key is generated
 automatically and kept in D1.
 
 ## Settings
