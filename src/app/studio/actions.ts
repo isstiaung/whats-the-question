@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { getDb, GameError } from "@/lib/db";
-import { generationAvailable, regenerateClue as regenClue, runFullGeneration } from "@/lib/generation";
+import { cancelGeneration, generationAvailable, regenerateClue as regenClue, runFullGeneration } from "@/lib/generation";
 import { pushQuizToRemote } from "@/lib/publish";
 import { requireHost } from "@/lib/server-auth";
 import { DEFAULT_THEME } from "@/lib/theme";
@@ -226,6 +226,8 @@ export async function deleteQuiz(quizId: string): Promise<ActionResult> {
   return wrap(async (db) => {
     const runs = await db.prepare("SELECT COUNT(*) AS n FROM GameRun WHERE quizId = ?").bind(quizId).first<{ n: number }>();
     if ((runs?.n ?? 0) > 0) throw new GameError("This quiz has recorded games — archive it instead of deleting");
+    // Stop an in-flight generation first so it can't write into a deleted quiz.
+    cancelGeneration(quizId);
     await db.prepare("DELETE FROM Quiz WHERE id = ?").bind(quizId).run();
     revalidatePath("/studio");
   });
