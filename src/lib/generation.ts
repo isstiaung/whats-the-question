@@ -19,7 +19,20 @@ function assertGenerationAvailable(): void {
   }
 }
 
-async function runClaude(prompt: string, timeoutMs: number): Promise<string> {
+// Running full-quiz CLI processes by quizId, so deleting a quiz can kill its job.
+// Kept on globalThis so dev-server module reloads share one registry.
+const g = globalThis as { __jqGenChildren?: Map<string, { kill: () => boolean }> };
+const runningChildren = (g.__jqGenChildren ??= new Map());
+
+/** Kills the quiz's in-flight full-generation CLI process, if any. */
+export function cancelGeneration(quizId: string): boolean {
+  const child = runningChildren.get(quizId);
+  if (!child) return false;
+  runningChildren.delete(quizId);
+  return child.kill();
+}
+
+async function runClaude(prompt: string, timeoutMs: number, trackAs?: string): Promise<string> {
   assertGenerationAvailable();
   const { execFile } = await import("node:child_process");
   const bin = process.env.CLAUDE_BIN ?? "claude";
@@ -28,9 +41,11 @@ async function runClaude(prompt: string, timeoutMs: number): Promise<string> {
 
   const stdout = await new Promise<string>((resolve, reject) => {
     const child = execFile(bin, args, { timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 }, (err, out, stderr) => {
+      if (trackAs && runningChildren.get(trackAs) === child) runningChildren.delete(trackAs);
       if (err) reject(new Error(`claude CLI failed: ${err.message}\n${stderr?.slice(0, 2000) ?? ""}`));
       else resolve(out);
     });
+    if (trackAs) runningChildren.set(trackAs, child);
     child.stdin?.write(prompt);
     child.stdin?.end();
   });
@@ -252,7 +267,7 @@ export function themeFromGenerated(g: GeneratedQuiz, colors: UiTheme): QuizTheme
  */
 export async function runFullGeneration(db: D1Database, jobId: number, quizId: string, userPrompt: string): Promise<void> {
   try {
-    const raw = await runClaude(fullQuizPrompt(userPrompt), 15 * 60 * 1000);
+    const raw = await runClaude(fullQuizPrompt(userPrompt), 15 * 60 * 1000, quizId);
     const generated = extractJson<GeneratedQuiz>(raw);
     validateGeneratedQuiz(generated);
     const { theme: colors } = await getSettings(db);

@@ -69,6 +69,7 @@ function GeneratingPanel({ quiz, canGenerate }: { quiz: StudioQuiz; canGenerate:
   const router = useRouter();
   const [job, setJob] = useState<PolledJob | null>(quiz.latestJob);
   const [retryError, setRetryError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [pending, startTransition] = useTransition();
 
   useEffect(() => {
@@ -80,7 +81,8 @@ function GeneratingPanel({ quiz, canGenerate }: { quiz: StudioQuiz; canGenerate:
         const data = (await res.json()) as { job: PolledJob | null; quizStatus: string | null };
         if (cancelled) return;
         if (data.job) setJob(data.job);
-        if (data.quizStatus !== "GENERATING") router.refresh();
+        if (data.quizStatus === null) router.push("/studio");
+        else if (data.quizStatus !== "GENERATING") router.refresh();
       } catch {
         // network hiccup — try again on the next tick
       }
@@ -102,6 +104,21 @@ function GeneratingPanel({ quiz, canGenerate }: { quiz: StudioQuiz; canGenerate:
     });
   }
 
+  function remove() {
+    if (pending) return;
+    setRetryError(null);
+    setDeleting(true);
+    startTransition(async () => {
+      const res = await deleteQuiz(quiz.id);
+      if (res.ok) {
+        router.push("/studio");
+      } else {
+        setDeleting(false);
+        setRetryError(res.error);
+      }
+    });
+  }
+
   const failed = job?.status === "ERROR";
 
   return (
@@ -109,7 +126,19 @@ function GeneratingPanel({ quiz, canGenerate }: { quiz: StudioQuiz; canGenerate:
       <header className="mt-2 flex flex-wrap items-center gap-3">
         <h1 className="font-display text-3xl uppercase tracking-wide text-[var(--jq-accent)]">{quiz.title}</h1>
         <StatusChip status={quiz.status} />
+        <div className="ml-auto">
+          <ConfirmButton
+            label="Delete"
+            confirmLabel="Stop & delete forever?"
+            busyLabel="Deleting…"
+            busy={deleting}
+            disabled={pending}
+            tone="red"
+            onConfirm={remove}
+          />
+        </div>
       </header>
+      {retryError && !failed && <p className="mt-3 text-sm text-red-400">{retryError}</p>}
       <div className="mt-8 rounded-xl border border-line bg-panel p-8">
         {failed ? (
           <div>
