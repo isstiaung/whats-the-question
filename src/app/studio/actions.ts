@@ -3,12 +3,14 @@
 import { revalidatePath } from "next/cache";
 import { getDb, GameError } from "@/lib/db";
 import { cancelGeneration, generationAvailable, regenerateClue as regenClue, runFullGeneration } from "@/lib/generation";
+import { canQuiz, quizRefusal } from "@/lib/machines";
 import { pushQuizToRemote } from "@/lib/publish";
+import { moveQuiz } from "@/lib/quiz-lifecycle";
 import { requireHost } from "@/lib/server-auth";
 import { setDailyDoubles } from "@/lib/game";
 import { DEFAULT_THEME, resolveRules } from "@/lib/theme";
 import { getSettings } from "@/lib/settings-store";
-import type { ActionResult, QuizRules, QuizTheme } from "@/lib/types";
+import type { ActionResult, QuizRules, QuizStatus, QuizTheme } from "@/lib/types";
 
 async function wrap<T extends object>(fn: (db: D1Database) => Promise<T | void>): Promise<ActionResult<T>> {
   try {
@@ -88,9 +90,9 @@ export async function regenerateQuiz(quizId: string): Promise<ActionResult> {
     const quiz = await db.prepare("SELECT genPrompt, status FROM Quiz WHERE id = ?").bind(quizId).first<{ genPrompt: string | null; status: string }>();
     if (!quiz) throw new GameError("Quiz not found");
     if (!quiz.genPrompt) throw new GameError("This quiz has no generation prompt (imported quiz) — edit clues directly instead");
-    if (quiz.status === "GENERATING") throw new GameError("Generation already in progress");
+    // Conditional edge: a double-click can't start two generations.
+    await moveQuiz(db, quizId, "regenerate");
     const now = Date.now();
-    await db.prepare("UPDATE Quiz SET status = 'GENERATING', updatedAt = ? WHERE id = ?").bind(now, quizId).run();
     const job = await db
       .prepare("INSERT INTO GenerationJob (quizId, scope, prompt, createdAt) VALUES (?, 'FULL', ?, ?) RETURNING id")
       .bind(quizId, quiz.genPrompt, now)
@@ -200,8 +202,8 @@ export async function publishQuiz(quizId: string): Promise<ActionResult<{ pushed
     if (!fin || fin.clues !== 1) problems.push(`${terms.finalRound} needs exactly 1 clue`);
     if (problems.length) throw new GameError(problems.join(". "));
 
-    const current = await db.prepare("SELECT status FROM Quiz WHERE id = ?").bind(quizId).first<{ status: string }>();
-    if (!current || current.status === "GENERATING") throw new GameError("Quiz not found (or still generating)");
+    const current = await db.prepare("SELECT status FROM Quiz WHERE id = ?").bind(quizId).first<{ status: QuizStatus }>();
+    if (!current || !canQuiz("publish", current.status)) throw new GameError(quizRefusal("publish", current?.status ?? null));
 
     // Push first, flip the local status only once the remote has the content —
     // otherwise a failed push leaves the studio claiming PUBLISHED.
@@ -210,11 +212,7 @@ export async function publishQuiz(quizId: string): Promise<ActionResult<{ pushed
       await pushQuizToRemote(db, quizId);
       pushedRemote = true;
     }
-    const res = await db
-      .prepare("UPDATE Quiz SET status = 'PUBLISHED', updatedAt = ? WHERE id = ? AND status != 'GENERATING'")
-      .bind(Date.now(), quizId)
-      .run();
-    if (!res.meta.changes) throw new GameError("Quiz started generating during publish — publish again once it finishes");
+    await moveQuiz(db, quizId, "publish");
     revalidatePath(`/studio/${quizId}`);
     revalidatePath("/studio");
     return { pushedRemote };
@@ -224,8 +222,7 @@ export async function publishQuiz(quizId: string): Promise<ActionResult<{ pushed
 /** Unpublishes / archives. Quizzes with recorded runs can only be archived, never deleted. */
 export async function archiveQuiz(quizId: string): Promise<ActionResult> {
   return wrap(async (db) => {
-    const res = await db.prepare("UPDATE Quiz SET status = 'ARCHIVED', updatedAt = ? WHERE id = ?").bind(Date.now(), quizId).run();
-    if (!res.meta.changes) throw new GameError("Quiz not found");
+    await moveQuiz(db, quizId, "archive");
     revalidatePath("/studio");
   });
 }

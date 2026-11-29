@@ -55,7 +55,7 @@ This document is authoritative. Do not invent features not listed here.
 - Exactly one AppState row; all clients follow `activeRunId`
 - Only ONE live game at a time: `startRun`/`resumeRun` atomically claim `activeRunId` (single D1 batch: insert → conditional claim → rollback-delete) and throw if a different ACTIVE run is on screen; a COMPLETED run on screen does not block
 - Exactly one active clue at a time per run; a clue plays once per run
-- Phase transitions are CONDITIONAL updates (`WHERE phase = expected`) — a lost race throws; scores can never apply twice
+- Phase transitions are CONDITIONAL updates (`WHERE phase = expected`) along `PHASE_EDGES` — a lost race throws; scores can never apply twice
 - Score application happens once, in `finalizeClue`, in one atomic `db.batch` that also holds the PlayedClue marker and the JUDGING → RESULT flip. A D1 batch rolls back only when a statement ERRORS (a zero-row UPDATE doesn't), so a batch that must be all-or-nothing leads with a guard statement that raises a constraint violation when the precondition fails (finalize: PlayedClue insert whose clueId is NULL unless still JUDGING, and whose PK rejects a second finalize — the guard is also NULL while any non-skipped answer has no verdict). Deltas are computed in SQL inside that batch from the verdicts as they stand at commit time, never from an earlier read a concurrent judge call could have made stale. Never split a phase flip from the writes that depend on it into separate calls
 - `lockSubmissions` flips QUESTION → JUDGING and inserts the NO_ANSWER rows for wagerers in one batch
 - Player writes (answer, skip, wager) re-check the phase INSIDE the INSERT (`WHERE EXISTS … phase = ?`) — the JS-side phase check runs round trips earlier and the host may lock/reveal in between. Zero rows written = "too late", never a silent write into a later phase
@@ -71,6 +71,23 @@ This document is authoritative. Do not invent features not listed here.
 - Wager bounds (server-enforced): DD max = max(score, round's top clue value); FJ max = max(0, score); min 0
 - At `lockSubmissions`, players who wagered but never answered get a NO_ANSWER submission the host must judge (their wager is at stake)
 - `scoreDelta` on each submission records exactly what was applied
+
+## State machines (`src/lib/machines.ts`)
+Every machine is declared once, as data, in a pure client-safe module. To add a state or an edge, change the table first: TypeScript and the e2e test then point at everything that must follow. D1 conditional UPDATEs (`WHERE <state> IN (<allowed from>)`) stay the enforcement; the tables say which writes are legal.
+- **Game phase**: `PHASE_EDGES` (action → from → to). game.ts refuses with `requirePhase` (readable "Can't X right now: the game is Y") and moves with `transition()`, which is typed by action so an illegal edge fails `tsc`. The two batch flips (lockSubmissions, finalizeClue) keep readable SQL literals, marked with their edge. The e2e "phase machine" section walks every action × every phase
+- **Round**: `ROUND_ORDER` / `nextRound` (forward only; endGame jumps to GAME_OVER). Run status: ACTIVE → COMPLETED, endGame only
+- **Player write windows**: `PLAYER_WRITE_PHASE` (wager in WAGERING, answer/skip in QUESTION), re-checked inside each INSERT
+- **Answer**: `answerState()`, derived from the Submission row: SKIPPED, or UNJUDGED ⇄ JUDGED → FINALIZED (scoreDelta set, terminal)
+- **Quiz**: `QUIZ_EDGES` (createQuiz inserts GENERATING; delete is not a status). Every status write goes through `moveQuiz` / `quizTransition` (`src/lib/quiz-lifecycle.ts`), so no archive mid-generation and no double generation. Studio buttons use `canQuiz`; the host lobby uses `isPlayable`
+- **Phone screen**: `playScreen()`. /play renders exactly its result, and the e2e asserts each phone's screen at every step, with no browser needed
+- **Deliberately not tabled**, each guarded at its single write site:
+  - GenerationJob RUNNING → DONE | ERROR (result-batch guard, orphan reaper)
+  - TV pairing code issued → consumed | expired (one conditional UPDATE)
+  - join code (rotates)
+  - `AppState.activeRunId` claim (`LIVE_GAME_ON_SCREEN`)
+  - `joinOverlay`
+
+  The TV and host views switch on phase, one component per phase
 
 ## Game flow (per run)
 - Normal: BOARD →selectClue→ QUESTION →lockSubmissions→ JUDGING →finalizeClue→ RESULT →returnToBoard→ BOARD
@@ -108,7 +125,7 @@ This document is authoritative. Do not invent features not listed here.
 
 ## Claude Code Instructions (Important)
 - Prefer server actions for mutations; poll routes for reads
-- SQL lives in `src/lib` (game.ts = writes/state machine, queries.ts = poll payloads, studio.ts = builder reads) — keep it there
+- SQL lives in `src/lib` (game.ts = writes/state machine, queries.ts = poll payloads, studio.ts = builder reads, quiz-lifecycle.ts = quiz status writes) — keep it there. State tables live in machines.ts (pure; never import D1 there)
 - Fail loudly if invariants break (GameError); no placeholder UI; no TODO comments
 - The board must never receive answers outside RESULT, or question text during WAGERING; the host payload must never receive the answer — or players' answer text — before JUDGING; the play payload carries a submission's verdict only in RESULT (the host can still change it during JUDGING). Redaction happens server-side in queries.ts
 - Settings: `src/lib/settings.ts` is pure and client-safe (types, defaults, presets, `resolveSettings`, `roundLabel`); `src/lib/settings-store.ts` holds D1 persistence + strict validation. Client components must never import the store (it pulls in the D1 layer)

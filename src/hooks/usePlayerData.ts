@@ -125,6 +125,8 @@ export function usePlayerData() {
     isResultPhase: phase === "RESULT",
     isFinalRound: activeRound === "FINAL_JEOPARDY",
     isGameOver: activeRound === "GAME_OVER" || run?.status === "COMPLETED",
+    /** The latest poll, for playScreen(). */
+    payload: data ?? null,
     isLoading: query.isLoading,
     refetch: query.refetch,
   };

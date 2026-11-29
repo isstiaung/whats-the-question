@@ -9,6 +9,17 @@ import { GameError, isConstraintViolation, isUniqueViolation } from "./db";
 import { resolveRules } from "./theme";
 import { rotateJoinCode } from "./auth-store";
 import { getSettings } from "./settings-store";
+import {
+  JUDGE_PHASE,
+  PHASE_EDGES,
+  PLAYER_WRITE_PHASE,
+  canPhase,
+  nextRound,
+  phaseRefusal,
+  refusal,
+  type PhaseAction,
+  type PhaseTarget,
+} from "./machines";
 import type { Phase, QuizRules, RoundKey, Verdict } from "./types";
 
 export type RunRow = {
@@ -76,14 +87,23 @@ export function isWagerClue(clue: Pick<ClueRow, "isDailyDouble" | "round" | "rul
   return (!!clue.isDailyDouble && clue.rules.dailyDoubles) || clue.round === "FINAL_JEOPARDY";
 }
 
-/** Conditional phase transition — throws if the run wasn't in `from`. */
-async function transition(
+/** Refuses (with a readable reason) unless the run is where `action` starts. */
+function requirePhase(run: RunRow, action: PhaseAction): void {
+  if (!canPhase(action, run.phase)) throw new GameError(phaseRefusal(action, run.phase));
+}
+
+/**
+ * Takes one PHASE_EDGES edge as a conditional UPDATE — `to` must be one of the
+ * action's targets (checked by the type). Throws if the run left `from` first.
+ */
+async function transition<A extends PhaseAction>(
   db: D1Database,
   runId: number,
-  from: Phase,
-  to: Phase,
+  action: A,
+  to: PhaseTarget<A>,
   extra: { activeClueId?: string | null; activeRound?: RoundKey } = {}
 ): Promise<void> {
+  const from: Phase = PHASE_EDGES[action].from;
   const sets: string[] = ["phase = ?"];
   const binds: unknown[] = [to];
   if ("activeClueId" in extra) {
@@ -100,7 +120,7 @@ async function transition(
     .bind(...binds)
     .run();
   if (!res.meta.changes) {
-    throw new GameError(`Cannot move ${from} → ${to}: the game state changed (someone got there first)`);
+    throw new GameError(phaseRefusal(action, (await getRun(db, runId))?.phase));
   }
 }
 
@@ -176,7 +196,7 @@ export async function exitToLobby(db: D1Database): Promise<void> {
 
 export async function selectClue(db: D1Database, runId: number, clueId: string): Promise<void> {
   const run = await requireActiveRun(db, runId);
-  if (run.phase !== "BOARD") throw new GameError(`Cannot select a clue during ${run.phase}`);
+  requirePhase(run, "selectClue");
   const clue = await getClue(db, clueId);
   if (!clue) throw new GameError("Clue not found");
   if (clue.quizId !== run.quizId) throw new GameError("Clue belongs to a different quiz");
@@ -186,14 +206,14 @@ export async function selectClue(db: D1Database, runId: number, clueId: string):
     .bind(runId, clueId)
     .first();
   if (played) throw new GameError("This clue has already been played");
-  await transition(db, runId, "BOARD", isWagerClue(clue) ? "WAGERING" : "QUESTION", { activeClueId: clueId });
+  await transition(db, runId, "selectClue", isWagerClue(clue) ? "WAGERING" : "QUESTION", { activeClueId: clueId });
   await setJoinOverlay(db, false); // never let the join QR cover a question
 }
 
 export async function startFinalJeopardy(db: D1Database, runId: number): Promise<void> {
   const run = await requireActiveRun(db, runId);
   if (run.activeRound !== "FINAL_JEOPARDY") throw new GameError(`Not in the ${(await getSettings(db)).terms.finalRound} yet`);
-  if (run.phase !== "BOARD") throw new GameError(`The ${(await getSettings(db)).terms.finalRound} has already started`);
+  requirePhase(run, "startFinalRound");
   const finalClue = await db
     .prepare(
       `SELECT cl.id FROM Clue cl JOIN Category c ON c.id = cl.categoryId
@@ -207,14 +227,15 @@ export async function startFinalJeopardy(db: D1Database, runId: number): Promise
     .bind(runId, finalClue.id)
     .first();
   if (played) throw new GameError(`The ${(await getSettings(db)).terms.finalRound} has already been played — end the game`);
-  await transition(db, runId, "BOARD", "WAGERING", { activeClueId: finalClue.id });
+  await transition(db, runId, "startFinalRound", "WAGERING", { activeClueId: finalClue.id });
   await setJoinOverlay(db, false);
 }
 
 export async function revealQuestion(db: D1Database, runId: number): Promise<void> {
   const run = await requireActiveRun(db, runId);
+  requirePhase(run, "revealQuestion");
   if (!run.activeClueId) throw new GameError("No active clue");
-  await transition(db, runId, "WAGERING", "QUESTION");
+  await transition(db, runId, "revealQuestion", "QUESTION");
 }
 
 /**
@@ -223,11 +244,13 @@ export async function revealQuestion(db: D1Database, runId: number): Promise<voi
  */
 export async function lockSubmissions(db: D1Database, runId: number): Promise<void> {
   const run = await requireActiveRun(db, runId);
+  requirePhase(run, "lockSubmissions");
   if (!run.activeClueId) throw new GameError("No active clue");
   // One atomic batch: the phase flip and the NO_ANSWER rows land together, so a
   // wagerer can never reach JUDGING without a row for the host to judge. The
   // insert is idempotent (NOT EXISTS), so a losing concurrent lock adds nothing.
   const [flip] = await db.batch([
+    // Edge PHASE_EDGES.lockSubmissions: QUESTION → JUDGING.
     db
       .prepare("UPDATE GameRun SET phase = 'JUDGING' WHERE id = ? AND phase = 'QUESTION' AND status = 'ACTIVE' AND activeClueId = ?")
       .bind(runId, run.activeClueId),
@@ -244,7 +267,7 @@ export async function lockSubmissions(db: D1Database, runId: number): Promise<vo
       .bind(runId, run.activeClueId, now()),
   ]);
   if (!flip.meta.changes) {
-    throw new GameError("Cannot move QUESTION → JUDGING: the game state changed (someone got there first)");
+    throw new GameError(phaseRefusal("lockSubmissions", (await getRun(db, runId))?.phase));
   }
 }
 
@@ -262,7 +285,7 @@ const STILL_JUDGING_SQL = `EXISTS (SELECT 1 FROM GameRun r
 export async function judgeSubmission(db: D1Database, runId: number, submissionId: number, verdict: Verdict): Promise<void> {
   assertVerdict(verdict);
   const run = await requireActiveRun(db, runId);
-  if (run.phase !== "JUDGING" || !run.activeClueId) throw new GameError("Not in judging phase");
+  if (run.phase !== JUDGE_PHASE || !run.activeClueId) throw new GameError(refusal("judge answers", run.phase));
   const res = await db
     .prepare(
       `UPDATE Submission SET verdict = ?3
@@ -282,7 +305,7 @@ export async function judgeSubmission(db: D1Database, runId: number, submissionI
 export async function judgeRemaining(db: D1Database, runId: number, verdict: "INCORRECT" | "NO_SCORE"): Promise<number> {
   assertVerdict(verdict, ["INCORRECT", "NO_SCORE"]);
   const run = await requireActiveRun(db, runId);
-  if (run.phase !== "JUDGING" || !run.activeClueId) throw new GameError("Not in judging phase");
+  if (run.phase !== JUDGE_PHASE || !run.activeClueId) throw new GameError(refusal("judge answers", run.phase));
   const res = await db
     .prepare(
       `UPDATE Submission SET verdict = ?3
@@ -311,7 +334,7 @@ export async function judgeRemaining(db: D1Database, runId: number, verdict: "IN
  */
 export async function finalizeClue(db: D1Database, runId: number): Promise<void> {
   const run = await requireActiveRun(db, runId);
-  if (run.phase !== "JUDGING") throw new GameError("Not in judging phase");
+  requirePhase(run, "finalizeClue");
   if (!run.activeClueId) throw new GameError("No active clue");
   const clue = await getClue(db, run.activeClueId);
   if (!clue) throw new GameError("Active clue not found");
@@ -343,6 +366,7 @@ export async function finalizeClue(db: D1Database, runId: number): Promise<void>
            ?3)`
       )
       .bind(runId, clue.id, now()),
+    // Edge PHASE_EDGES.finalizeClue: JUDGING → RESULT.
     db.prepare("UPDATE GameRun SET phase = 'RESULT' WHERE id = ? AND phase = 'JUDGING'").bind(runId),
     // Scores come from the verdicts as they are INSIDE this transaction — never
     // from an earlier read a concurrent judge call could have made stale.
@@ -373,7 +397,7 @@ export async function finalizeClue(db: D1Database, runId: number): Promise<void>
       throw new GameError(
         left > 0
           ? `${left} answer${left === 1 ? "" : "s"} still need${left === 1 ? "s" : ""} a verdict`
-          : "Cannot move JUDGING → RESULT: the game state changed (someone got there first)"
+          : phaseRefusal("finalizeClue", (await getRun(db, runId))?.phase)
       );
     }
     throw err;
@@ -393,14 +417,8 @@ async function countUnjudged(db: D1Database, runId: number, clueId: string): Pro
 }
 
 export async function returnToBoard(db: D1Database, runId: number): Promise<void> {
-  await transition(db, runId, "RESULT", "BOARD", { activeClueId: null });
+  await transition(db, runId, "returnToBoard", "BOARD", { activeClueId: null });
 }
-
-const NEXT_ROUND: Partial<Record<RoundKey, RoundKey>> = {
-  JEOPARDY: "DOUBLE_JEOPARDY",
-  DOUBLE_JEOPARDY: "FINAL_JEOPARDY",
-  FINAL_JEOPARDY: "GAME_OVER",
-};
 
 export async function countUnplayed(db: D1Database, run: RunRow): Promise<number> {
   if (run.activeRound === "GAME_OVER") return 0;
@@ -417,8 +435,8 @@ export async function countUnplayed(db: D1Database, run: RunRow): Promise<number
 
 export async function advanceRound(db: D1Database, runId: number, force = false): Promise<RoundKey> {
   const run = await requireActiveRun(db, runId);
-  if (run.phase !== "BOARD") throw new GameError("Finish the current clue before changing rounds");
-  const next = NEXT_ROUND[run.activeRound];
+  requirePhase(run, "advanceRound");
+  const next = nextRound(run.activeRound);
   if (!next) throw new GameError("The game is already over");
   if (!force) {
     const unplayed = await countUnplayed(db, run);
@@ -530,7 +548,7 @@ export async function maxWagerFor(db: D1Database, run: RunRow, clue: ClueRow, pl
 
 export async function submitWager(db: D1Database, runId: number, playerId: number, clueId: string, amount: number): Promise<void> {
   const run = await requireActiveRun(db, runId);
-  if (run.phase !== "WAGERING") throw new GameError("Wagering is closed");
+  if (run.phase !== PLAYER_WRITE_PHASE.wager) throw new GameError("Wagering is closed");
   if (run.activeClueId !== clueId) throw new GameError("That clue is not active");
   const player = await requirePlayerInRun(db, runId, playerId);
   const clue = await getClue(db, clueId);
@@ -545,7 +563,7 @@ export async function submitWager(db: D1Database, runId: number, playerId: numbe
        SELECT ?1, ?2, ?3, ?4 WHERE ${STILL_IN_PHASE}
        ON CONFLICT (runId, clueId, playerId) DO UPDATE SET amount = excluded.amount`
     )
-    .bind(runId, clueId, playerId, amount, "WAGERING")
+    .bind(runId, clueId, playerId, amount, PLAYER_WRITE_PHASE.wager)
     .run();
   if (!res.meta.changes) throw new GameError("Wagering is closed");
 }
@@ -574,7 +592,7 @@ async function insertPlayerSubmission(
         `INSERT INTO Submission (runId, clueId, playerId, status, answerText, submittedAt)
          SELECT ?1, ?2, ?3, ?4, ?6, ?7 WHERE ${STILL_IN_PHASE}`
       )
-      .bind(runId, clueId, playerId, status, "QUESTION", answerText, now())
+      .bind(runId, clueId, playerId, status, PLAYER_WRITE_PHASE.answer, answerText, now())
       .run();
   } catch (err) {
     if (isUniqueViolation(err)) throw new GameError("You already answered or skipped this clue");
@@ -585,7 +603,7 @@ async function insertPlayerSubmission(
 
 export async function submitAnswer(db: D1Database, runId: number, playerId: number, clueId: string, answerText: string): Promise<void> {
   const run = await requireActiveRun(db, runId);
-  if (run.phase !== "QUESTION") throw new GameError("Answers are locked");
+  if (run.phase !== PLAYER_WRITE_PHASE.answer) throw new GameError("Answers are locked");
   if (run.activeClueId !== clueId) throw new GameError("That clue is not active");
   const text = answerText.trim();
   if (!text) throw new GameError("Answer cannot be empty");
@@ -596,7 +614,7 @@ export async function submitAnswer(db: D1Database, runId: number, playerId: numb
 
 export async function skipClue(db: D1Database, runId: number, playerId: number, clueId: string): Promise<void> {
   const run = await requireActiveRun(db, runId);
-  if (run.phase !== "QUESTION") throw new GameError("Skipping is closed");
+  if (run.phase !== PLAYER_WRITE_PHASE.skip) throw new GameError("Skipping is closed");
   if (run.activeClueId !== clueId) throw new GameError("That clue is not active");
   const clue = await getClue(db, clueId);
   if (!clue) throw new GameError("Clue not found");

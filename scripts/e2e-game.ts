@@ -10,6 +10,8 @@ import { pollBoard, pollHost, pollPlay } from "../src/lib/queries";
 import { GameError } from "../src/lib/db";
 import { exportQuizSql } from "../src/lib/publish";
 import { resolveRules } from "../src/lib/theme";
+import { PHASE_EDGES, PHASES, phaseRefusal, playScreen, type PhaseAction } from "../src/lib/machines";
+import { moveQuiz } from "../src/lib/quiz-lifecycle";
 import { DEFAULT_SETTINGS, MUSIC_MAX_BYTES, resolveSettings } from "../src/lib/settings";
 import { deleteThemeMusic, getSettings, getThemeMusic, putThemeMusic, saveSettings } from "../src/lib/settings-store";
 import { base64urlEncodeText, issueToken, verifyToken } from "../src/lib/auth";
@@ -51,6 +53,9 @@ async function main() {
 
   const score = async (playerId: number) =>
     (await db.prepare("SELECT score FROM Player WHERE id = ?").bind(playerId).first<{ score: number }>())!.score;
+  // What a phone with this stored identity shows right now (the page renders exactly this).
+  const screenOf = async (playerId: number) =>
+    playScreen({ hydrated: true, storedPlayerId: playerId, payload: await pollPlay(db, playerId), loading: false });
 
   // ---------- lifecycle ----------
   await expectGameError("join before any run", () => game.joinRun(db, "Early"));
@@ -64,6 +69,11 @@ async function main() {
   check("join assigns distinct players", new Set([alice.playerId, bob.playerId, cara.playerId]).size === 3);
   const rejoin = await game.joinRun(db, "  Alice ");
   check("rejoin by name returns same player", rejoin.playerId === alice.playerId);
+  check("phone: before hydration → LOADING", playScreen({ hydrated: false, storedPlayerId: alice.playerId, payload: null, loading: true }) === "LOADING");
+  check("phone: no identity → JOIN", playScreen({ hydrated: true, storedPlayerId: null, payload: await pollPlay(db, null), loading: false }) === "JOIN");
+  check("phone: identity not confirmed yet → LOADING", playScreen({ hydrated: true, storedPlayerId: alice.playerId, payload: null, loading: true }) === "LOADING");
+  check("phone: stale identity → JOIN", (await screenOf(999999)) === "JOIN");
+  check("phone: BOARD → WAITING", (await screenOf(alice.playerId)) === "WAITING");
 
   const stalePoll = await pollPlay(db, 999999);
   check("pollPlay flags unknown player", stalePoll.playerNotFound === true);
@@ -79,6 +89,7 @@ async function main() {
 
   await expectGameError("cannot answer during BOARD", () => game.submitAnswer(db, runId, alice.playerId, regular.id, "early"));
   await game.selectClue(db, runId, regular.id);
+  check("phone: QUESTION → ANSWER", (await screenOf(alice.playerId)) === "ANSWER");
   await expectGameError("cannot select while clue active", () => game.selectClue(db, runId, regular.id));
 
   const boardDuringQuestion = await pollBoard(db);
@@ -98,6 +109,7 @@ async function main() {
     hostQuestion.submissions.map((s) => s.answerText)
   );
   await game.lockSubmissions(db, runId);
+  check("phone: JUDGING → JUDGING", (await screenOf(alice.playerId)) === "JUDGING");
   await expectGameError("answer after lock rejected", () => game.submitAnswer(db, runId, cara.playerId, regular.id, "too late"));
   const hostJudging = await pollHost(db);
   check("host sees answer from JUDGING", typeof hostJudging.activeClueFull?.answer === "string");
@@ -129,6 +141,7 @@ async function main() {
   check("double-finalize applies exactly once", wins === 1, race.map((r) => r.status));
 
   check("alice +value", (await score(alice.playerId)) === regular.value);
+  check("phone: RESULT → RESULT", (await screenOf(alice.playerId)) === "RESULT");
   check("bob incorrect −value", (await score(bob.playerId)) === -regular.value, await score(bob.playerId));
   check("cara skipped = 0", (await score(cara.playerId)) === 0);
 
@@ -157,7 +170,9 @@ async function main() {
     .first<{ id: string; value: number }>();
   if (!dd) throw new Error("no daily double found");
 
+  check("phone: back on the board → WAITING", (await screenOf(alice.playerId)) === "WAITING");
   await game.selectClue(db, runId, dd.id);
+  check("phone: wager clue → WAGER", (await screenOf(alice.playerId)) === "WAGER");
   const boardWagering = await pollBoard(db);
   check("board hides question during WAGERING", boardWagering.activeClue?.question === null);
   check("board shows DD flag", boardWagering.activeClue?.isDailyDouble === true);
@@ -389,6 +404,7 @@ async function main() {
   await game.endGame(db, runId);
   const done = await game.getRun(db, runId);
   check("endGame → COMPLETED + GAME_OVER + endedAt", done!.status === "COMPLETED" && done!.activeRound === "GAME_OVER" && !!done!.endedAt);
+  check("phone: game over → GAME_OVER", (await screenOf(alice.playerId)) === "GAME_OVER");
   check("screens still follow the finished run", (await game.getFollowedRunId(db)) === runId);
   const overBoard = await pollBoard(db);
   check("board shows completed run", overBoard.run?.status === "COMPLETED");
@@ -397,6 +413,7 @@ async function main() {
 
   // ---------- scores are saved per run / replays ----------
   const run2 = await game.startRun(db, "harry-potter", "replay");
+  check("phone: a new game started → NEW_RUN", (await screenOf(alice.playerId)) === "NEW_RUN");
   check("same quiz replays in a fresh run", run2 !== runId);
   const alice2 = await game.joinRun(db, "Alice");
   check("fresh run = fresh player + score 0", alice2.playerId !== alice.playerId && (await score(alice2.playerId)) === 0);
@@ -446,6 +463,70 @@ async function main() {
   const raceWinner = (raceWins[0] as PromiseFulfilledResult<number>).value;
   check("winner owns the screens", (await game.getFollowedRunId(db)) === raceWinner);
   await game.endGame(db, raceWinner);
+
+  // ---------- the phase machine: every action refused from every phase it doesn't start in ----------
+  const walkRun = await game.startRun(db, "bollywood", "phase walk");
+  const walkClue = (await db
+    .prepare(
+      `SELECT cl.id FROM Clue cl JOIN Category c ON c.id = cl.categoryId
+       WHERE c.quizId = 'bollywood' AND c.round = 'JEOPARDY' AND cl.isDailyDouble = 0 ORDER BY cl.id LIMIT 1`
+    )
+    .first<{ id: string }>())!;
+  const callAction: Record<PhaseAction, () => Promise<unknown>> = {
+    selectClue: () => game.selectClue(db, walkRun, walkClue.id),
+    startFinalRound: () => game.startFinalJeopardy(db, walkRun),
+    revealQuestion: () => game.revealQuestion(db, walkRun),
+    lockSubmissions: () => game.lockSubmissions(db, walkRun),
+    finalizeClue: () => game.finalizeClue(db, walkRun),
+    returnToBoard: () => game.returnToBoard(db, walkRun),
+    advanceRound: () => game.advanceRound(db, walkRun, true),
+  };
+  for (const action of Object.keys(PHASE_EDGES) as PhaseAction[]) {
+    const problems: unknown[] = [];
+    for (const phase of PHASES.filter((p) => p !== PHASE_EDGES[action].from)) {
+      // Put the run in `phase` directly (the round matters only for the final round's own check).
+      const round = action === "startFinalRound" ? "FINAL_JEOPARDY" : "JEOPARDY";
+      await db
+        .prepare("UPDATE GameRun SET phase = ?, activeRound = ?, activeClueId = ? WHERE id = ?")
+        .bind(phase, round, phase === "BOARD" ? null : walkClue.id, walkRun)
+        .run();
+      try {
+        await callAction[action]();
+        problems.push({ phase, error: "accepted" });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!(err instanceof GameError) || msg !== phaseRefusal(action, phase)) problems.push({ phase, msg });
+      }
+      const after = await game.getRun(db, walkRun);
+      if (after?.phase !== phase || after.activeRound !== round) problems.push({ phase, changedTo: after?.phase });
+    }
+    check(`phase machine: ${action} refused (with its reason) outside ${PHASE_EDGES[action].from}`, problems.length === 0, problems);
+  }
+  await db.prepare("UPDATE GameRun SET phase = 'BOARD', activeRound = 'JEOPARDY', activeClueId = NULL WHERE id = ?").bind(walkRun).run();
+  await game.endGame(db, walkRun);
+
+  // ---------- the quiz machine ----------
+  await db
+    .prepare(
+      `INSERT INTO Quiz (id, title, status, theme, rules, genPrompt, createdAt, updatedAt)
+       VALUES ('lifecycle-test', 'Lifecycle', 'GENERATING', '{}', '{}', 'p', 0, 0)`
+    )
+    .run();
+  const quizStatus = async () =>
+    (await db.prepare("SELECT status FROM Quiz WHERE id = 'lifecycle-test'").first<{ status: string }>())?.status;
+  await expectGameError("quiz: can't archive while generating", () => moveQuiz(db, "lifecycle-test", "archive"));
+  await expectGameError("quiz: can't publish while generating", () => moveQuiz(db, "lifecycle-test", "publish"));
+  await expectGameError("quiz: can't start a second generation", () => moveQuiz(db, "lifecycle-test", "regenerate"));
+  await moveQuiz(db, "lifecycle-test", "generationEnded");
+  check("quiz: generation ends in DRAFT", (await quizStatus()) === "DRAFT");
+  await expectGameError("quiz: generationEnded only from GENERATING", () => moveQuiz(db, "lifecycle-test", "generationEnded"));
+  await moveQuiz(db, "lifecycle-test", "publish");
+  await moveQuiz(db, "lifecycle-test", "archive");
+  check("quiz: DRAFT → PUBLISHED → ARCHIVED", (await quizStatus()) === "ARCHIVED");
+  await expectGameError("quiz: can't archive twice", () => moveQuiz(db, "lifecycle-test", "archive"));
+  const regen = await Promise.allSettled([moveQuiz(db, "lifecycle-test", "regenerate"), moveQuiz(db, "lifecycle-test", "regenerate")]);
+  check("quiz: a double-clicked regenerate starts once", regen.filter((r) => r.status === "fulfilled").length === 1, regen.map((r) => r.status));
+  await db.prepare("DELETE FROM Quiz WHERE id = 'lifecycle-test'").run();
 
   // ---------- a paused game mid-clue blocks the wager-clue rule ----------
   await game.exitToLobby(db);

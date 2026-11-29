@@ -3,6 +3,7 @@
 import type { CSSProperties } from "react";
 import { usePlayerData } from "@/hooks/usePlayerData";
 import { useWakeLock } from "@/hooks/useWakeLock";
+import { playScreen } from "@/lib/machines";
 import { roundLabel as labelFor } from "@/lib/settings";
 import { useSettings, useThemeVars } from "@/providers/SettingsProvider";
 import {
@@ -40,16 +41,10 @@ export default function PlayPage() {
     hasSkipped,
     scoreChange,
     activeClue,
-    newRunAvailable,
-    // Phase / round helpers
     activeRound,
-    isBoardPhase,
-    isWageringPhase,
-    isQuestionPhase,
-    isJudgingPhase,
-    isResultPhase,
     isGameOver,
-    // Loading
+    // Latest poll + loading
+    payload,
     isLoading,
     refetch,
   } = usePlayerData();
@@ -73,30 +68,23 @@ export default function PlayPage() {
   const roundLabel = activeRound ? labelFor(terms, activeRound) : "";
   const name = playerName ?? "Player";
 
+  // The phone's whole flow is one pure function of identity + poll (src/lib/machines.ts),
+  // so the e2e test can assert what every phone shows at every step.
+  const screen = playScreen({ hydrated: isHydrated, storedPlayerId: playerId, payload, loading: isLoading });
+
   const renderContent = () => {
-    // Hydrating identity from localStorage.
-    if (!isHydrated) return <LoadingScreen />;
+    if (screen === "LOADING") return <LoadingScreen />;
+    if (screen === "JOIN") return <LoginForm theme={quiz ? theme : null} onLogin={login} />;
+    if (screen === "NEW_RUN") return <NewRunView onJoinNew={logout} />;
+    if (screen === "GAME_OVER") return <GameOverView playerName={name} finalScore={score} theme={theme} />;
 
-    // No stored identity → join screen.
-    if (playerId === null) return <LoginForm theme={quiz ? theme : null} onLogin={login} />;
-
-    // A different, joinable run is now the followed run: offer the jump
-    // (instead of any game-over / waiting content).
-    if (newRunAvailable) return <NewRunView onJoinNew={logout} />;
-
-    // Stored identity, but the poll hasn't confirmed the player yet.
-    if (!isLoggedIn) {
-      return isLoading ? <LoadingScreen /> : <LoginForm theme={quiz ? theme : null} onLogin={login} />;
-    }
-
-    if (isGameOver) return <GameOverView playerName={name} finalScore={score} theme={theme} />;
-
-    // Board phase (or no active clue): wait for the host to pick a clue.
-    if (isBoardPhase || !activeClue || runId === null) {
+    // The clue screens need a confirmed player, a run and a clue; playScreen
+    // guarantees them, these checks just let TypeScript see it.
+    if (screen === "WAITING" || playerId === null || !activeClue || runId === null) {
       return <WaitingView playerName={name} score={score} roundLabel={roundLabel} />;
     }
 
-    if (isWageringPhase) {
+    if (screen === "WAGER") {
       return (
         <WagerForm
           key={activeClue.id}
@@ -114,7 +102,7 @@ export default function PlayPage() {
       );
     }
 
-    if (isQuestionPhase) {
+    if (screen === "ANSWER") {
       return (
         <AnswerForm
           key={activeClue.id}
@@ -135,7 +123,7 @@ export default function PlayPage() {
       );
     }
 
-    if (isJudgingPhase) {
+    if (screen === "JUDGING") {
       return (
         <JudgingWaitView
           playerName={name}
@@ -147,7 +135,7 @@ export default function PlayPage() {
       );
     }
 
-    if (isResultPhase) {
+    if (screen === "RESULT") {
       return (
         <ResultView
           playerName={name}
