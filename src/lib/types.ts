@@ -6,7 +6,10 @@ export type Phase = "BOARD" | "WAGERING" | "QUESTION" | "JUDGING" | "RESULT";
 export type SubmissionStatus = "ANSWERED" | "SKIPPED" | "NO_ANSWER";
 export type QuizStatus = "DRAFT" | "GENERATING" | "PUBLISHED" | "ARCHIVED";
 export type RunStatus = "ACTIVE" | "COMPLETED";
-export type Verdict = "CORRECT" | "INCORRECT" | "CLEAR";
+/** A host's call on one answer: +stake, −stake, or no points either way. */
+export type JudgeVerdict = "CORRECT" | "INCORRECT" | "NO_SCORE";
+/** What the host can send: a verdict, or CLEAR to undo one. */
+export type Verdict = JudgeVerdict | "CLEAR";
 
 export type QuizTheme = {
   title: string;
@@ -26,9 +29,6 @@ export type QuizTheme = {
 };
 
 export type QuizRules = {
-  /** When true, a wrong answer on a REGULAR clue deducts its value.
-   *  Daily Double / Final Jeopardy always stake the player's wager. */
-  penalizeIncorrect: boolean;
   /** When false, Daily Double clues play as regular clues (no wagering, face value). */
   dailyDoubles: boolean;
 };
@@ -88,7 +88,7 @@ export type ResultRow = {
   playerName: string;
   status: SubmissionStatus;
   answerText: string | null;
-  isCorrect: boolean | null;
+  verdict: JudgeVerdict | null;
   scoreDelta: number | null;
   wager: number | null;
 };
@@ -118,7 +118,7 @@ export type HostSubmission = {
   playerName: string;
   status: SubmissionStatus;
   answerText: string | null;
-  isCorrect: boolean | null;
+  verdict: JudgeVerdict | null;
   scoreDelta: number | null;
   submittedAt: number;
   wager: number | null;
@@ -158,7 +158,7 @@ export type HostPayload = BoardPayload & {
 export type PlaySubmission = {
   status: SubmissionStatus;
   answerText: string | null;
-  isCorrect: boolean | null;
+  verdict: JudgeVerdict | null;
   scoreDelta: number | null;
 };
 

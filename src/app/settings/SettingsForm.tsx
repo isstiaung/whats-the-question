@@ -169,12 +169,6 @@ export function SettingsForm({ initial, account }: { initial: PublicSettings; ac
       <Section title="Rules for new quizzes" description="Where a new quiz starts. Each quiz can still change its own rules in the Studio.">
         <div className="space-y-3">
           <Toggle
-            checked={draft.defaultRules.penalizeIncorrect}
-            onChange={(v) => update({ defaultRules: { ...draft.defaultRules, penalizeIncorrect: v } })}
-            label="Wrong answers cost points"
-            description={`On regular clues. ${draft.terms.wagerClue} and ${draft.terms.finalRound} always stake the player's wager.`}
-          />
-          <Toggle
             checked={draft.defaultRules.dailyDoubles}
             onChange={(v) => update({ defaultRules: { ...draft.defaultRules, dailyDoubles: v } })}
             label={`${draft.terms.wagerClue} clues`}

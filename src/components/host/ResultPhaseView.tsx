@@ -14,8 +14,9 @@ type ResultPhaseViewProps = {
 export function ResultPhaseView({ runId, activeClue, revealAnswer, results }: ResultPhaseViewProps) {
   const next = useHostAction();
   const rows = results ?? [];
-  const correctCount = rows.filter((r) => r.isCorrect === true).length;
-  const incorrectCount = rows.filter((r) => r.isCorrect === false).length;
+  const correctCount = rows.filter((r) => r.verdict === "CORRECT").length;
+  const incorrectCount = rows.filter((r) => r.verdict === "INCORRECT").length;
+  const skippedCount = rows.filter((r) => r.verdict === "NO_SCORE" || r.status === "SKIPPED").length;
   const isFinal = activeClue?.isFinal ?? false;
 
   return (
@@ -35,7 +36,8 @@ export function ResultPhaseView({ runId, activeClue, revealAnswer, results }: Re
           <h3 className="font-display text-xl tracking-wide text-[var(--jq-accent)]">The reveal</h3>
           <p className="text-sm text-slate-300">
             <span className="font-bold text-green-400">{correctCount}</span> correct ·{" "}
-            <span className="font-bold text-red-400">{incorrectCount}</span> incorrect
+            <span className="font-bold text-red-400">{incorrectCount}</span> incorrect ·{" "}
+            <span className="font-bold text-slate-200">{skippedCount}</span> skipped
           </p>
         </div>
 
@@ -49,9 +51,9 @@ export function ResultPhaseView({ runId, activeClue, revealAnswer, results }: Re
               <li
                 key={r.playerId}
                 className={`flex items-center justify-between gap-3 rounded-lg border px-3 py-2 ${
-                  r.isCorrect === true
+                  r.verdict === "CORRECT"
                     ? "border-green-600 bg-green-900/40"
-                    : r.isCorrect === false
+                    : r.verdict === "INCORRECT"
                       ? "border-red-600 bg-red-900/40"
                       : "border-line bg-white/5"
                 }`}
@@ -65,9 +67,9 @@ export function ResultPhaseView({ runId, activeClue, revealAnswer, results }: Re
                   ) : (
                     <span className="truncate text-sm text-slate-300">&ldquo;{r.answerText}&rdquo;</span>
                   )}
-                  {r.isCorrect !== null && (
-                    <Chip tone={r.isCorrect ? "green" : "red"}>{r.isCorrect ? "Correct" : "Incorrect"}</Chip>
-                  )}
+                  {r.verdict === "CORRECT" && <Chip tone="green">Correct</Chip>}
+                  {r.verdict === "INCORRECT" && <Chip tone="red">Incorrect</Chip>}
+                  {r.verdict === "NO_SCORE" && <Chip tone="slate">Skipped</Chip>}
                   {r.wager != null && <Chip tone="amber">wagered ${r.wager.toLocaleString()}</Chip>}
                 </div>
                 <span

@@ -32,7 +32,6 @@ export function ThemePanel({ quiz }: { quiz: StudioQuiz }) {
     boardFinal: t.boardFinal,
   });
   const [messages, setMessages] = useState<MsgRow[]>(seedMessages(t));
-  const [penalizeIncorrect, setPenalizeIncorrect] = useState(quiz.rules.penalizeIncorrect);
   const [dailyDoubles, setDailyDoubles] = useState(quiz.rules.dailyDoubles);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -84,7 +83,7 @@ export function ThemePanel({ quiz }: { quiz: StudioQuiz }) {
         title: quiz.title,
         description: quiz.description,
         theme,
-        rules: { penalizeIncorrect, dailyDoubles },
+        rules: { dailyDoubles },
       });
       if (res.ok) {
         setSaved(true);
@@ -199,20 +198,6 @@ export function ThemePanel({ quiz }: { quiz: StudioQuiz }) {
         <section>
           <h3 className="mb-3 font-mono text-[11px] uppercase tracking-[0.25em] text-slate-400">Rules</h3>
           <label className="flex items-start gap-3 text-sm text-slate-300">
-            <input
-              type="checkbox"
-              checked={penalizeIncorrect}
-              onChange={(e) => setPenalizeIncorrect(e.target.checked)}
-              className="mt-0.5 h-4 w-4 accent-[var(--jq-accent)]"
-            />
-            <span>
-              Deduct points for wrong answers on regular clues
-              <span className="block text-xs text-slate-500">
-                {terms.wagerClue} clues and the {terms.finalRound} always stake the player&apos;s wager.
-              </span>
-            </span>
-          </label>
-          <label className="mt-3 flex items-start gap-3 text-sm text-slate-300">
             <input
               type="checkbox"
               checked={dailyDoubles}

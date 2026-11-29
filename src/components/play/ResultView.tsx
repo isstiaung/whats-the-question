@@ -1,12 +1,13 @@
 "use client";
 
+import type { JudgeVerdict } from "@/lib/types";
 import { EYEBROW, formatMoney, PhoneHeader, STAGE, StandByLine } from "./ui";
 
 type ResultViewProps = {
   playerName: string;
   /** Score after the round's deltas were applied — the new score. */
   score: number;
-  isCorrect: boolean | null;
+  verdict: JudgeVerdict | null;
   /** The actual applied delta from the server (0 = no change applied). */
   scoreChange: number | null;
   submittedAnswer: string | null;
@@ -16,20 +17,22 @@ type ResultViewProps = {
 export function ResultView({
   playerName,
   score,
-  isCorrect,
+  verdict,
   scoreChange,
   submittedAnswer,
   hasSkipped,
 }: ResultViewProps) {
   const result = hasSkipped
     ? { title: "Skipped", subtitle: "You sat this one out", color: "text-slate-300" }
-    : isCorrect === null
-      ? { title: "Not judged", subtitle: "No points awarded or deducted", color: "text-slate-400" }
-      : isCorrect
-        ? { title: "Got it!", subtitle: null, color: "text-[var(--jq-accent)]" }
-        : { title: "Not this one", subtitle: null, color: "text-red-400" };
+    : verdict === "CORRECT"
+      ? { title: "Got it!", subtitle: null, color: "text-[var(--jq-accent)]" }
+      : verdict === "INCORRECT"
+        ? { title: "Not this one", subtitle: null, color: "text-red-400" }
+        : verdict === "NO_SCORE"
+          ? { title: "No score", subtitle: "The host didn't count this one", color: "text-slate-300" }
+          : { title: "Not judged", subtitle: "No points awarded or deducted", color: "text-slate-400" };
 
-  const shouldShake = !hasSkipped && isCorrect === false;
+  const shouldShake = !hasSkipped && verdict === "INCORRECT";
 
   return (
     <div className={`min-h-screen ${STAGE} flex flex-col`}>
@@ -56,11 +59,11 @@ export function ResultView({
               {scoreChange > 0 ? "+" : "−"}${Math.abs(scoreChange).toLocaleString()}
             </p>
           )}
-          {scoreChange === 0 && !hasSkipped && isCorrect !== null && (
+          {scoreChange === 0 && !hasSkipped && (verdict === "CORRECT" || verdict === "INCORRECT") && (
             <div className="pop-in mt-5">
               <p className="font-display text-4xl text-slate-400">$0</p>
               <p className="text-slate-400 mt-1">
-                {isCorrect ? "No points awarded" : "No points lost"}
+                {verdict === "CORRECT" ? "No points awarded" : "No points lost"}
               </p>
             </div>
           )}

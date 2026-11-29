@@ -118,7 +118,7 @@ export default function HostPage() {
                     />
                   )}
                   {isJudgingPhase && activeClue && (
-                    <JudgingPhaseView runId={run.id} activeClue={activeClue} submissions={submissions} rules={rules} />
+                    <JudgingPhaseView runId={run.id} activeClue={activeClue} submissions={submissions} />
                   )}
                   {isResultPhase && (
                     <ResultPhaseView

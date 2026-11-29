@@ -1,23 +1,55 @@
 "use client";
 
-import type { HostSubmission, QuizRules } from "@/lib/types";
-import { finalizeClue, judgeSubmission } from "@/app/host/actions";
+import type { HostSubmission, JudgeVerdict } from "@/lib/types";
+import { finalizeClue, judgeRemaining, judgeSubmission } from "@/app/host/actions";
 import { AnswerBox, Chip, ClueMeta, ErrorText, fmtTime, useHostAction, type HostClue } from "./shared";
 
 type JudgingPhaseViewProps = {
   runId: number;
   activeClue: HostClue;
   submissions: HostSubmission[];
-  rules: QuizRules;
 };
 
-export function JudgingPhaseView({ runId, activeClue, submissions, rules }: JudgingPhaseViewProps) {
+const money = (n: number) => `$${n.toLocaleString()}`;
+
+/** Points a verdict applies — mirrors finalizeClue. */
+function deltaFor(verdict: JudgeVerdict, stake: number): number {
+  return verdict === "CORRECT" ? stake : verdict === "INCORRECT" ? -stake : 0;
+}
+
+function fmtSigned(n: number): string {
+  return n > 0 ? `+${money(n)}` : n < 0 ? `−${money(-n)}` : "$0";
+}
+
+const VERDICTS: { verdict: JudgeVerdict; label: string; idle: string; active: string }[] = [
+  {
+    verdict: "CORRECT",
+    label: "✓ Correct",
+    idle: "border-green-700/60 text-green-300 hover:bg-green-900/40",
+    active: "border-green-500 bg-green-700 text-white",
+  },
+  {
+    verdict: "INCORRECT",
+    label: "✗ Incorrect",
+    idle: "border-red-700/60 text-red-300 hover:bg-red-900/40",
+    active: "border-red-500 bg-red-700 text-white",
+  },
+  {
+    verdict: "NO_SCORE",
+    label: "Skip",
+    idle: "border-line text-slate-300 hover:bg-white/10",
+    active: "border-slate-300 bg-slate-600 text-white",
+  },
+];
+
+export function JudgingPhaseView({ runId, activeClue, submissions }: JudgingPhaseViewProps) {
   const finalize = useHostAction();
+  const bulk = useHostAction();
   const isWagerClue = activeClue.isDailyDouble || activeClue.isFinal;
-  // SKIPPED rows carry no stake and are not judgeable; ANSWERED and NO_ANSWER
-  // rows (a wager with no answer) must all get a verdict before finalizing.
+  // Player-SKIPPED rows carry no stake and are not judgeable; ANSWERED and
+  // NO_ANSWER rows (a wager with no answer) must all get a verdict first.
   const judgeable = submissions.filter((s) => s.status !== "SKIPPED");
-  const remaining = judgeable.filter((s) => s.isCorrect === null).length;
+  const remaining = judgeable.filter((s) => s.verdict === null).length;
   const allJudged = remaining === 0;
 
   return (
@@ -40,15 +72,33 @@ export function JudgingPhaseView({ runId, activeClue, submissions, rules }: Judg
         ) : (
           <div className="space-y-3">
             {submissions.map((s) => (
-              <JudgeRow
-                key={s.id}
-                runId={runId}
-                submission={s}
-                isWagerClue={isWagerClue}
-                clueValue={activeClue.value}
-                penalizeIncorrect={rules.penalizeIncorrect}
-              />
+              <JudgeRow key={s.id} runId={runId} submission={s} isWagerClue={isWagerClue} clueValue={activeClue.value} />
             ))}
+          </div>
+        )}
+
+        {remaining > 0 && judgeable.length > 1 && (
+          <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3">
+            <span className="text-sm text-slate-300">
+              Mark the {remaining === judgeable.length ? "all" : `other ${remaining}`} as
+            </span>
+            <button
+              type="button"
+              onClick={() => bulk.exec(() => judgeRemaining(runId, "INCORRECT"))}
+              disabled={bulk.isPending}
+              className="rounded-lg border border-red-700/60 px-3 py-1 text-sm font-bold text-red-300 transition-colors hover:bg-red-900/40 disabled:opacity-50"
+            >
+              ✗ Incorrect
+            </button>
+            <button
+              type="button"
+              onClick={() => bulk.exec(() => judgeRemaining(runId, "NO_SCORE"))}
+              disabled={bulk.isPending}
+              className="rounded-lg border border-line px-3 py-1 text-sm font-bold text-slate-300 transition-colors hover:bg-white/10 disabled:opacity-50"
+            >
+              Skip
+            </button>
+            <ErrorText error={bulk.error} className="w-full" />
           </div>
         )}
       </div>
@@ -68,8 +118,8 @@ export function JudgingPhaseView({ runId, activeClue, submissions, rules }: Judg
         </button>
         {!allJudged && (
           <p className="text-xs text-slate-400">
-            {remaining} submission{remaining === 1 ? "" : "s"} still need{remaining === 1 ? "s" : ""} a verdict —
-            skipped players are exempt.
+            {remaining} answer{remaining === 1 ? "" : "s"} still need{remaining === 1 ? "s" : ""} a verdict —
+            players who skipped are exempt.
           </p>
         )}
         <ErrorText error={finalize.error} />
@@ -83,71 +133,54 @@ type JudgeRowProps = {
   submission: HostSubmission;
   isWagerClue: boolean;
   clueValue: number | null;
-  penalizeIncorrect: boolean;
 };
 
-function JudgeRow({ runId, submission: s, isWagerClue, clueValue, penalizeIncorrect }: JudgeRowProps) {
+function JudgeRow({ runId, submission: s, isWagerClue, clueValue }: JudgeRowProps) {
   const judge = useHostAction();
-  const isSkipped = s.status === "SKIPPED";
-
-  // Stake preview — mirrors finalizeClue: wager clues stake the wager (missing
-  // wager = 0) and always penalize; regular clues stake the value and only
-  // penalize when the quiz rules say so.
+  const playerSkipped = s.status === "SKIPPED";
+  // Wager clues stake the wager (missing wager = 0); regular clues the value.
   const stake = isWagerClue ? (s.wager ?? 0) : (clueValue ?? 0);
-  const penalized = isWagerClue || penalizeIncorrect;
-  const gain = `+$${stake.toLocaleString()}`;
-  const loss = penalized ? `−$${stake.toLocaleString()}` : "$0";
-  const lossNote = penalized ? "" : " (no penalty)";
 
-  const frame = isSkipped
+  const frame = playerSkipped
     ? "border-line bg-stage/40"
-    : s.isCorrect === true
+    : s.verdict === "CORRECT"
       ? "border-green-600 bg-green-900/40"
-      : s.isCorrect === false
+      : s.verdict === "INCORRECT"
         ? "border-red-600 bg-red-900/40"
-        : "border-line bg-white/5";
+        : s.verdict === "NO_SCORE"
+          ? "border-slate-500 bg-white/10"
+          : "border-line bg-white/5";
 
   return (
     <div className={`rounded-lg border p-3 ${frame}`}>
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-bold text-white">{s.playerName}</span>
-        {s.wager != null && <Chip tone="amber">wagered ${s.wager.toLocaleString()}</Chip>}
+        {s.wager != null && <Chip tone="amber">wagered {money(s.wager)}</Chip>}
         <span className="text-xs text-slate-400">{fmtTime(s.submittedAt)}</span>
 
-        <div className="ml-auto flex items-center gap-2">
-          {isSkipped ? (
-            <Chip tone="slate">Skipped</Chip>
-          ) : s.isCorrect !== null ? (
-            <>
-              <Chip tone={s.isCorrect ? "green" : "red"}>{s.isCorrect ? "Correct" : "Incorrect"}</Chip>
-              <button
-                type="button"
-                onClick={() => judge.exec(() => judgeSubmission(runId, s.id, "CLEAR"))}
-                disabled={judge.isPending}
-                className="text-xs text-slate-400 underline transition-colors hover:text-white disabled:opacity-50"
-              >
-                undo
-              </button>
-            </>
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          {playerSkipped ? (
+            <Chip tone="slate">Player skipped · $0</Chip>
           ) : (
-            <>
-              <button
-                type="button"
-                onClick={() => judge.exec(() => judgeSubmission(runId, s.id, "CORRECT"))}
-                disabled={judge.isPending}
-                className="rounded bg-green-700 px-3 py-1 text-sm font-bold text-white transition-colors hover:bg-green-600 disabled:opacity-50"
-              >
-                ✓ Correct
-              </button>
-              <button
-                type="button"
-                onClick={() => judge.exec(() => judgeSubmission(runId, s.id, "INCORRECT"))}
-                disabled={judge.isPending}
-                className="rounded bg-red-700 px-3 py-1 text-sm font-bold text-white transition-colors hover:bg-red-600 disabled:opacity-50"
-              >
-                ✗ Incorrect
-              </button>
-            </>
+            VERDICTS.map((v) => {
+              const active = s.verdict === v.verdict;
+              return (
+                <button
+                  key={v.verdict}
+                  type="button"
+                  aria-pressed={active}
+                  title={active ? "Click again to clear" : undefined}
+                  // Clicking the selected verdict again clears it.
+                  onClick={() => judge.exec(() => judgeSubmission(runId, s.id, active ? "CLEAR" : v.verdict))}
+                  disabled={judge.isPending}
+                  className={`rounded-lg border px-3 py-1 text-sm font-bold transition-colors disabled:opacity-50 ${
+                    active ? v.active : v.idle
+                  }`}
+                >
+                  {v.label} <span className="font-normal opacity-80">{fmtSigned(deltaFor(v.verdict, stake))}</span>
+                </button>
+              );
+            })
           )}
         </div>
       </div>
@@ -155,29 +188,8 @@ function JudgeRow({ runId, submission: s, isWagerClue, clueValue, penalizeIncorr
       {s.status === "ANSWERED" && <p className="mt-2 text-lg text-white">&ldquo;{s.answerText}&rdquo;</p>}
       {s.status === "NO_ANSWER" && (
         <p className="mt-2">
-          <Chip tone="amber">No answer{s.wager != null ? ` (wagered $${s.wager.toLocaleString()})` : ""}</Chip>
+          <Chip tone="amber">No answer{s.wager != null ? ` (wagered ${money(s.wager)})` : ""}</Chip>
           <span className="ml-2 text-xs text-slate-400">the wager is still at stake — give a verdict</span>
-        </p>
-      )}
-
-      {!isSkipped && (
-        <p className="mt-2 text-xs text-slate-400">
-          {s.isCorrect === null ? (
-            <>
-              At finalize: correct <span className="font-display text-sm tracking-wide text-green-400">{gain}</span> · incorrect{" "}
-              <span className={`font-display text-sm tracking-wide ${penalized ? "text-red-400" : "text-slate-300"}`}>{loss}</span>
-              {lossNote}
-            </>
-          ) : s.isCorrect ? (
-            <>
-              Will apply <span className="font-display text-sm tracking-wide text-green-400">{gain}</span>
-            </>
-          ) : (
-            <>
-              Will apply <span className={`font-display text-sm tracking-wide ${penalized ? "text-red-400" : "text-slate-300"}`}>{loss}</span>
-              {lossNote}
-            </>
-          )}
         </p>
       )}
 

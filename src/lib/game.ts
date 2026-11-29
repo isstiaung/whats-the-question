@@ -8,7 +8,7 @@
 import { GameError, isConstraintViolation, isUniqueViolation } from "./db";
 import { resolveRules } from "./theme";
 import { rotateJoinCode } from "./auth-store";
-import type { Phase, QuizRules, RoundKey, Verdict } from "./types";
+import type { JudgeVerdict, Phase, QuizRules, RoundKey, Verdict } from "./types";
 
 export type RunRow = {
   id: number;
@@ -250,18 +250,39 @@ export async function lockSubmissions(db: D1Database, runId: number): Promise<vo
 export async function judgeSubmission(db: D1Database, runId: number, submissionId: number, verdict: Verdict): Promise<void> {
   const run = await requireActiveRun(db, runId);
   if (run.phase !== "JUDGING") throw new GameError("Not in judging phase");
-  const isCorrect = verdict === "CLEAR" ? null : verdict === "CORRECT" ? 1 : 0;
   const res = await db
-    .prepare("UPDATE Submission SET isCorrect = ? WHERE id = ? AND runId = ? AND clueId = ? AND scoreDelta IS NULL")
-    .bind(isCorrect, submissionId, runId, run.activeClueId)
+    .prepare(
+      `UPDATE Submission SET verdict = ?
+       WHERE id = ? AND runId = ? AND clueId = ? AND status != 'SKIPPED' AND scoreDelta IS NULL`
+    )
+    .bind(verdict === "CLEAR" ? null : verdict, submissionId, runId, run.activeClueId)
     .run();
   if (!res.meta.changes) throw new GameError("Submission not found for the active clue (or already finalized)");
 }
 
 /**
+ * Gives every not-yet-judged answer on the active clue the same verdict — the
+ * host picks the winner(s), then marks the rest INCORRECT or NO_SCORE in one go.
+ * Returns how many answers it judged.
+ */
+export async function judgeRemaining(db: D1Database, runId: number, verdict: "INCORRECT" | "NO_SCORE"): Promise<number> {
+  const run = await requireActiveRun(db, runId);
+  if (run.phase !== "JUDGING") throw new GameError("Not in judging phase");
+  const res = await db
+    .prepare(
+      `UPDATE Submission SET verdict = ?
+       WHERE runId = ? AND clueId = ? AND status != 'SKIPPED' AND verdict IS NULL AND scoreDelta IS NULL`
+    )
+    .bind(verdict, runId, run.activeClueId)
+    .run();
+  return res.meta.changes;
+}
+
+/**
  * Applies scores for the active clue and moves JUDGING → RESULT.
- * Stakes: regular clue = clue value (incorrect deducts only if quiz rules say so);
- * Daily Double / Final Jeopardy = the player's wager (missing wager = 0).
+ * Stakes: regular clue = clue value; Daily Double / Final Jeopardy = the
+ * player's wager (missing wager = 0). CORRECT = +stake, INCORRECT = −stake,
+ * NO_SCORE / unjudged / player-skipped = 0.
  *
  * Everything — PlayedClue marker, phase flip, scores, audit trail — is ONE atomic
  * D1 batch, so the run can never reach RESULT without its scores (or vice versa).
@@ -280,20 +301,18 @@ export async function finalizeClue(db: D1Database, runId: number): Promise<void>
   if (!clue) throw new GameError("Active clue not found");
 
   const [subsRes, wagersRes] = await db.batch([
-    db.prepare("SELECT id, playerId, status, isCorrect FROM Submission WHERE runId = ? AND clueId = ?").bind(runId, clue.id),
+    db.prepare("SELECT id, playerId, status, verdict FROM Submission WHERE runId = ? AND clueId = ?").bind(runId, clue.id),
     db.prepare("SELECT playerId, amount FROM Wager WHERE runId = ? AND clueId = ?").bind(runId, clue.id),
   ]);
-  const submissions = subsRes.results as { id: number; playerId: number; status: string; isCorrect: number | null }[];
+  const submissions = subsRes.results as { id: number; playerId: number; status: string; verdict: JudgeVerdict | null }[];
   const wagerMap = new Map((wagersRes.results as { playerId: number; amount: number }[]).map((w) => [w.playerId, w.amount]));
-  const rules = clue.rules;
   const wagered = isWagerClue(clue);
 
   const deltas = submissions.map((s) => {
     let delta = 0;
-    if (s.status !== "SKIPPED" && s.isCorrect !== null) {
+    if (s.status !== "SKIPPED" && (s.verdict === "CORRECT" || s.verdict === "INCORRECT")) {
       const stake = wagered ? (wagerMap.get(s.playerId) ?? 0) : (clue.value ?? 0);
-      if (s.isCorrect) delta = stake;
-      else delta = wagered || rules.penalizeIncorrect ? -stake : 0;
+      delta = s.verdict === "CORRECT" ? stake : -stake;
     }
     return { submissionId: s.id, playerId: s.playerId, delta };
   });

@@ -18,7 +18,7 @@ export const DEFAULT_THEME: QuizTheme = {
   ],
 };
 
-export const DEFAULT_RULES: QuizRules = { penalizeIncorrect: false, dailyDoubles: true };
+export const DEFAULT_RULES: QuizRules = { dailyDoubles: true };
 
 export function resolveTheme(raw: string | null | undefined): QuizTheme {
   let parsed: Partial<QuizTheme> = {};
@@ -46,7 +46,8 @@ export function resolveRules(raw: string | null | undefined): QuizRules {
       parsed = {};
     }
   }
-  return { ...DEFAULT_RULES, ...parsed };
+  // Pick known fields only: stored JSON may carry retired rules (penalizeIncorrect).
+  return { dailyDoubles: typeof parsed.dailyDoubles === "boolean" ? parsed.dailyDoubles : DEFAULT_RULES.dailyDoubles };
 }
 
 export function gameOverMessage(theme: QuizTheme, score: number): string {

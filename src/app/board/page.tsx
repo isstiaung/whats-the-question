@@ -308,14 +308,14 @@ function ResultBoardView({
             >
               <span
                 className={`text-2xl font-bold ${
-                  row.isCorrect === true
+                  row.verdict === "CORRECT"
                     ? "text-emerald-400"
-                    : row.isCorrect === false
+                    : row.verdict === "INCORRECT"
                       ? "text-red-400"
                       : "text-slate-500"
                 }`}
               >
-                {row.isCorrect === true ? "✓" : row.isCorrect === false ? "✗" : "—"}
+                {row.verdict === "CORRECT" ? "✓" : row.verdict === "INCORRECT" ? "✗" : "—"}
               </span>
               <span className="text-xl font-semibold text-white">{row.playerName}</span>
               <span

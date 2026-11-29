@@ -9,6 +9,7 @@ import * as game from "../src/lib/game";
 import { pollBoard, pollHost, pollPlay } from "../src/lib/queries";
 import { GameError } from "../src/lib/db";
 import { exportQuizSql } from "../src/lib/publish";
+import { resolveRules } from "../src/lib/theme";
 import { DEFAULT_SETTINGS, MUSIC_MAX_BYTES, resolveSettings } from "../src/lib/settings";
 import { deleteThemeMusic, getSettings, getThemeMusic, putThemeMusic, saveSettings } from "../src/lib/settings-store";
 import { base64urlEncodeText, issueToken, verifyToken } from "../src/lib/auth";
@@ -67,7 +68,7 @@ async function main() {
   const stalePoll = await pollPlay(db, 999999);
   check("pollPlay flags unknown player", stalePoll.playerNotFound === true);
 
-  // ---------- regular clue: penalizeIncorrect defaults FALSE ----------
+  // ---------- regular clue: CORRECT +value, INCORRECT −value, NO_SCORE / player-skip 0 ----------
   const regular = await db
     .prepare(
       `SELECT cl.id, cl.value FROM Clue cl JOIN Category c ON c.id = cl.categoryId
@@ -107,8 +108,13 @@ async function main() {
   check("skip has SKIPPED status", subCara.status === "SKIPPED");
 
   await game.judgeSubmission(db, runId, subAlice.id, "CORRECT");
-  await game.judgeSubmission(db, runId, subBob.id, "CORRECT");
-  await game.judgeSubmission(db, runId, subBob.id, "INCORRECT"); // re-judge before finalize is fine
+  await game.judgeSubmission(db, runId, subBob.id, "NO_SCORE");
+  await game.judgeSubmission(db, runId, subBob.id, "CLEAR"); // undo before finalize is fine
+  await expectGameError("a player-skipped row can't be judged", () => game.judgeSubmission(db, runId, subCara.id, "CORRECT"));
+  // Host picked the winner; "mark the rest" judges only the unjudged answers (never Alice, never Cara's skip).
+  check("judgeRemaining marks only the unjudged answer", (await game.judgeRemaining(db, runId, "INCORRECT")) === 1);
+  check("judgeRemaining kept Alice's verdict", (await pollHost(db)).submissions.find((s) => s.id === subAlice.id)?.verdict === "CORRECT");
+  check("nothing left for judgeRemaining", (await game.judgeRemaining(db, runId, "NO_SCORE")) === 0);
 
   // Concurrent finalize: exactly one may win.
   const race = await Promise.allSettled([game.finalizeClue(db, runId), game.finalizeClue(db, runId)]);
@@ -116,12 +122,17 @@ async function main() {
   check("double-finalize applies exactly once", wins === 1, race.map((r) => r.status));
 
   check("alice +value", (await score(alice.playerId)) === regular.value);
-  check("bob unpenalized (rules off)", (await score(bob.playerId)) === 0, await score(bob.playerId));
+  check("bob incorrect −value", (await score(bob.playerId)) === -regular.value, await score(bob.playerId));
   check("cara skipped = 0", (await score(cara.playerId)) === 0);
 
   const resultBoard = await pollBoard(db);
   check("RESULT reveals answer", typeof resultBoard.revealAnswer === "string" && resultBoard.revealAnswer.length > 0);
   check("RESULT includes per-player deltas", resultBoard.results?.length === 3);
+  check(
+    "RESULT carries verdicts",
+    resultBoard.results?.find((r) => r.playerId === bob.playerId)?.verdict === "INCORRECT" &&
+      resultBoard.results?.find((r) => r.playerId === cara.playerId)?.verdict === null
+  );
   const alicePlay = await pollPlay(db, alice.playerId);
   check("player sees applied scoreDelta", alicePlay.me?.submission?.scoreDelta === regular.value);
 
@@ -155,7 +166,7 @@ async function main() {
   await expectGameError("negative wager rejected", () => game.submitWager(db, runId, alice.playerId, dd.id, -5));
   await game.submitWager(db, runId, alice.playerId, dd.id, 300);
   await game.submitWager(db, runId, alice.playerId, dd.id, 700); // re-wager allowed pre-reveal
-  await game.submitWager(db, runId, bob.playerId, dd.id, 1000); // bob at $0 can still wager up to round max
+  await game.submitWager(db, runId, bob.playerId, dd.id, 1000); // bob below $0 can still wager up to round max
   await game.submitWager(db, runId, cara.playerId, dd.id, 400); // cara will never answer
   await expectGameError("cannot skip a wager clue", () => game.skipClue(db, runId, alice.playerId, dd.id));
 
@@ -175,7 +186,7 @@ async function main() {
   await game.finalizeClue(db, runId);
 
   check("alice +wager 700", (await score(alice.playerId)) === aliceScore + 700, await score(alice.playerId));
-  check("bob -wager 1000 (wager clues always penalize)", (await score(bob.playerId)) === -1000, await score(bob.playerId));
+  check("bob -wager 1000", (await score(bob.playerId)) === -regular.value - 1000, await score(bob.playerId));
   check("cara loses unanswered wager 400", (await score(cara.playerId)) === -400, await score(cara.playerId));
   await game.returnToBoard(db, runId);
 
@@ -189,10 +200,13 @@ async function main() {
   if (!atom) throw new Error("no second regular clue found");
   await game.selectClue(db, runId, atom.id);
   await game.submitAnswer(db, runId, alice.playerId, atom.id, "atomic answer");
+  await game.submitAnswer(db, runId, bob.playerId, atom.id, "doesn't count");
   const lockRace = await Promise.allSettled([game.lockSubmissions(db, runId), game.lockSubmissions(db, runId)]);
   check("double-lock has exactly one winner", lockRace.filter((r) => r.status === "fulfilled").length === 1, lockRace.map((r) => r.status));
   const atomSub = (await pollHost(db)).submissions.find((s) => s.playerId === alice.playerId)!;
   await game.judgeSubmission(db, runId, atomSub.id, "CORRECT");
+  check("judgeRemaining NO_SCORE marks bob", (await game.judgeRemaining(db, runId, "NO_SCORE")) === 1);
+  const bobBeforeAtom = await score(bob.playerId);
 
   // Force the batch's guard insert to fail (PlayedClue marker already present):
   // the whole finalize must roll back — no phase flip, no score, no audit delta.
@@ -206,12 +220,64 @@ async function main() {
   await db.prepare("DELETE FROM PlayedClue WHERE runId = ? AND clueId = ?").bind(runId, atom.id).run();
   await game.finalizeClue(db, runId);
   check("retried finalize applies the score", (await score(alice.playerId)) === aliceBeforeAtom + atom.value);
+  check("NO_SCORE applies 0", (await score(bob.playerId)) === bobBeforeAtom, await score(bob.playerId));
+  const bobAtom = await db
+    .prepare("SELECT verdict, scoreDelta FROM Submission WHERE runId = ? AND clueId = ? AND playerId = ?")
+    .bind(runId, atom.id, bob.playerId)
+    .first<{ verdict: string; scoreDelta: number }>();
+  check("NO_SCORE audit row = 0", bobAtom?.verdict === "NO_SCORE" && bobAtom.scoreDelta === 0, bobAtom);
   await game.returnToBoard(db, runId);
 
   // ---------- round advancement guards ----------
   await expectGameError("advance blocked with clues left", () => game.advanceRound(db, runId));
   const advanced = await game.advanceRound(db, runId, true);
   check("forced advance → DOUBLE_JEOPARDY", advanced === "DOUBLE_JEOPARDY");
+
+  // ---------- round-two Daily Doubles: Skip on a wager = 0; rule off = regular clue ----------
+  const r2dds = (
+    await db
+      .prepare(
+        `SELECT cl.id, cl.value FROM Clue cl JOIN Category c ON c.id = cl.categoryId
+         WHERE c.quizId = 'harry-potter' AND c.round = 'DOUBLE_JEOPARDY' AND cl.isDailyDouble = 1 ORDER BY cl.id`
+      )
+      .all<{ id: string; value: number }>()
+  ).results;
+  if (r2dds.length < 2) throw new Error("need two round-two daily doubles");
+  const [ddSkip, ddOff] = r2dds;
+
+  await game.selectClue(db, runId, ddSkip.id);
+  check("DD (rule on) opens in WAGERING", (await game.getRun(db, runId))!.phase === "WAGERING");
+  await expectGameError("DD rule can't change mid-clue", () => game.setDailyDoubles(db, "harry-potter", false));
+  await game.submitWager(db, runId, alice.playerId, ddSkip.id, 1500);
+  await game.revealQuestion(db, runId);
+  await game.submitAnswer(db, runId, alice.playerId, ddSkip.id, "close but no");
+  await game.lockSubmissions(db, runId);
+  const ddSkipSub = (await pollHost(db)).submissions.find((s) => s.playerId === alice.playerId)!;
+  await game.judgeSubmission(db, runId, ddSkipSub.id, "NO_SCORE");
+  const aliceBeforeDdSkip = await score(alice.playerId);
+  await game.finalizeClue(db, runId);
+  check("DD Skip ignores the wager (0)", (await score(alice.playerId)) === aliceBeforeDdSkip, await score(alice.playerId));
+  await game.returnToBoard(db, runId);
+
+  await game.setDailyDoubles(db, "harry-potter", false);
+  const offBoard = await pollBoard(db);
+  check(
+    "DD rule off: board reports no DDs",
+    offBoard.categories.flatMap((c) => c.clues).every((c) => !c.isDailyDouble)
+  );
+  await game.selectClue(db, runId, ddOff.id);
+  check("DD rule off: clue opens straight in QUESTION", (await game.getRun(db, runId))!.phase === "QUESTION");
+  check("DD rule off: poll says not a DD", (await pollPlay(db, cara.playerId)).activeClue?.isDailyDouble === false);
+  await expectGameError("DD rule off: no wagers", () => game.submitWager(db, runId, cara.playerId, ddOff.id, 100));
+  await game.submitAnswer(db, runId, cara.playerId, ddOff.id, "wrong");
+  await game.skipClue(db, runId, bob.playerId, ddOff.id); // skippable like any regular clue
+  await game.lockSubmissions(db, runId);
+  const caraBeforeOff = await score(cara.playerId);
+  check("DD rule off: judgeRemaining marks cara", (await game.judgeRemaining(db, runId, "INCORRECT")) === 1);
+  await game.finalizeClue(db, runId);
+  check("DD rule off: incorrect = −face value", (await score(cara.playerId)) === caraBeforeOff - ddOff.value, await score(cara.playerId));
+  await game.returnToBoard(db, runId);
+  await game.setDailyDoubles(db, "harry-potter", true);
   await game.advanceRound(db, runId, true);
   check("now FINAL_JEOPARDY", (await game.getRun(db, runId))!.activeRound === "FINAL_JEOPARDY");
 
@@ -234,7 +300,7 @@ async function main() {
   const aliceBefore = await score(alice.playerId);
   await game.finalizeClue(db, runId);
   check("FJ correct +wager", (await score(alice.playerId)) === aliceBefore + 500);
-  check("FJ wrong -0 (wagered 0)", (await score(bob.playerId)) === -1000);
+  check("FJ wrong -0 (wagered 0)", (await score(bob.playerId)) === -regular.value - 1000, await score(bob.playerId));
   const fjResult = await pollBoard(db);
   check("FJ goes through RESULT with answer revealed", fjResult.run?.phase === "RESULT" && !!fjResult.revealAnswer);
   await game.returnToBoard(db, runId);
@@ -459,7 +525,7 @@ async function main() {
     appName: "  Smith Family Trivia  ",
     terms: { ...DEFAULT_SETTINGS.terms, wagerClue: "Daily Double" },
     theme: { ...DEFAULT_SETTINGS.theme, accent: "#22D3EE" },
-    defaultRules: { penalizeIncorrect: true, dailyDoubles: false },
+    defaultRules: { dailyDoubles: false },
   };
   await saveSettings(db, custom);
   const reread = await getSettings(db);
@@ -471,6 +537,11 @@ async function main() {
   check("rejected saves leave settings unchanged", (await getSettings(db)).appName === "Smith Family Trivia");
   check("garbage JSON resolves to defaults", resolveSettings("{nope").appName === DEFAULT_SETTINGS.appName);
   check("partial JSON keeps the rest default", resolveSettings('{"terms":{"round1":"Warm-up"}}').terms.finalRound === DEFAULT_SETTINGS.terms.finalRound);
+  check(
+    "stored quiz rules drop the retired penalizeIncorrect",
+    JSON.stringify(resolveRules('{"penalizeIncorrect":true,"dailyDoubles":false}')) === '{"dailyDoubles":false}'
+  );
+  check("legacy settings JSON drops penalizeIncorrect", !("penalizeIncorrect" in resolveSettings('{"defaultRules":{"penalizeIncorrect":true}}').defaultRules));
 
   const bytes = new Uint8Array(250_000).map((_, i) => i % 251);
   await putThemeMusic(db, { name: "theme.mp3", mime: "audio/mpeg", bytes });
