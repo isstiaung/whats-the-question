@@ -27,8 +27,9 @@ round.
 - **Hidden wager clues** (three per quiz) and the **final round** are
   wager-only. Everyone bets first, then sees the question. Right adds the bet,
   wrong subtracts it.
-- Wrong answers on regular clues cost nothing by default. You can change that
-  per quiz.
+- The host judges every answer: **Correct** adds the clue's value,
+  **Incorrect** subtracts it, **Skip** scores 0. After picking the winner(s),
+  one click marks everyone left as Incorrect or Skip.
 - The host can play too: until answers are locked, the host screen shows who
   has answered but not what, and never the correct answer.
 - Every game is saved with its final scores, and any quiz can be replayed.
@@ -151,8 +152,7 @@ Room*) works in production:
 - **Look**: preset palettes or your own accent, board, background, panel and
   border colors. Changes preview live. Quizzes bring their own accent and board
   colors unless you turn on *Use these colors for every quiz*.
-- **Rules for new quizzes**: whether wrong answers cost points, and whether
-  wager clues are on.
+- **Rules for new quizzes**: whether wager clues are on.
 - **Theme music**: upload a track (MP3/M4A/OGG/WAV/WebM, up to 1.4MB, about 90
   seconds) to loop on the host screen while players answer. Nothing ships with
   the app, so bring a track you have the rights to use.

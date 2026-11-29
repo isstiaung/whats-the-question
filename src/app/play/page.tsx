@@ -152,7 +152,7 @@ export default function PlayPage() {
         <ResultView
           playerName={name}
           score={score}
-          isCorrect={currentSubmission?.isCorrect ?? null}
+          verdict={currentSubmission?.verdict ?? null}
           scoreChange={scoreChange}
           submittedAnswer={currentSubmission?.answerText ?? null}
           hasSkipped={hasSkipped}
