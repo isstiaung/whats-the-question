@@ -401,7 +401,8 @@ export async function pollPlay(db: D1Database, playerId: number | null): Promise
         ? {
             status: subRow.status,
             answerText: subRow.answerText,
-            verdict: subRow.verdict,
+            // The host may still change it during JUDGING: phones learn it with the result.
+            verdict: run.phase === "RESULT" ? subRow.verdict : null,
             scoreDelta: subRow.scoreDelta,
           }
         : null,

@@ -8,7 +8,8 @@
 import { GameError, isConstraintViolation, isUniqueViolation } from "./db";
 import { resolveRules } from "./theme";
 import { rotateJoinCode } from "./auth-store";
-import type { JudgeVerdict, Phase, QuizRules, RoundKey, Verdict } from "./types";
+import { getSettings } from "./settings-store";
+import type { Phase, QuizRules, RoundKey, Verdict } from "./types";
 
 export type RunRow = {
   id: number;
@@ -191,8 +192,8 @@ export async function selectClue(db: D1Database, runId: number, clueId: string):
 
 export async function startFinalJeopardy(db: D1Database, runId: number): Promise<void> {
   const run = await requireActiveRun(db, runId);
-  if (run.activeRound !== "FINAL_JEOPARDY") throw new GameError("Not in Final Jeopardy round");
-  if (run.phase !== "BOARD") throw new GameError("Final Jeopardy already started");
+  if (run.activeRound !== "FINAL_JEOPARDY") throw new GameError(`Not in the ${(await getSettings(db)).terms.finalRound} yet`);
+  if (run.phase !== "BOARD") throw new GameError(`The ${(await getSettings(db)).terms.finalRound} has already started`);
   const finalClue = await db
     .prepare(
       `SELECT cl.id FROM Clue cl JOIN Category c ON c.id = cl.categoryId
@@ -200,12 +201,12 @@ export async function startFinalJeopardy(db: D1Database, runId: number): Promise
     )
     .bind(run.quizId)
     .first<{ id: string }>();
-  if (!finalClue) throw new GameError("This quiz has no Final Jeopardy clue");
+  if (!finalClue) throw new GameError(`This quiz has no ${(await getSettings(db)).terms.finalRound} clue`);
   const played = await db
     .prepare("SELECT 1 AS x FROM PlayedClue WHERE runId = ? AND clueId = ?")
     .bind(runId, finalClue.id)
     .first();
-  if (played) throw new GameError("Final Jeopardy has already been played — end the game");
+  if (played) throw new GameError(`The ${(await getSettings(db)).terms.finalRound} has already been played — end the game`);
   await transition(db, runId, "BOARD", "WAGERING", { activeClueId: finalClue.id });
   await setJoinOverlay(db, false);
 }
@@ -247,15 +248,28 @@ export async function lockSubmissions(db: D1Database, runId: number): Promise<vo
   }
 }
 
+const VERDICTS: readonly Verdict[] = ["CORRECT", "INCORRECT", "NO_SCORE", "CLEAR"];
+
+/** Server actions take arbitrary arguments at runtime — never trust the TS type. */
+function assertVerdict(verdict: unknown, allowed: readonly Verdict[] = VERDICTS): asserts verdict is Verdict {
+  if (!allowed.includes(verdict as Verdict)) throw new GameError("Invalid verdict");
+}
+
+/** Matches only while the run is still JUDGING this clue (binds ?1 runId, ?2 clueId). */
+const STILL_JUDGING_SQL = `EXISTS (SELECT 1 FROM GameRun r
+  WHERE r.id = ?1 AND r.phase = 'JUDGING' AND r.status = 'ACTIVE' AND r.activeClueId = ?2)`;
+
 export async function judgeSubmission(db: D1Database, runId: number, submissionId: number, verdict: Verdict): Promise<void> {
+  assertVerdict(verdict);
   const run = await requireActiveRun(db, runId);
-  if (run.phase !== "JUDGING") throw new GameError("Not in judging phase");
+  if (run.phase !== "JUDGING" || !run.activeClueId) throw new GameError("Not in judging phase");
   const res = await db
     .prepare(
-      `UPDATE Submission SET verdict = ?
-       WHERE id = ? AND runId = ? AND clueId = ? AND status != 'SKIPPED' AND scoreDelta IS NULL`
+      `UPDATE Submission SET verdict = ?3
+       WHERE id = ?4 AND runId = ?1 AND clueId = ?2 AND status != 'SKIPPED' AND scoreDelta IS NULL
+         AND ${STILL_JUDGING_SQL}`
     )
-    .bind(verdict === "CLEAR" ? null : verdict, submissionId, runId, run.activeClueId)
+    .bind(runId, run.activeClueId, verdict === "CLEAR" ? null : verdict, submissionId)
     .run();
   if (!res.meta.changes) throw new GameError("Submission not found for the active clue (or already finalized)");
 }
@@ -266,14 +280,16 @@ export async function judgeSubmission(db: D1Database, runId: number, submissionI
  * Returns how many answers it judged.
  */
 export async function judgeRemaining(db: D1Database, runId: number, verdict: "INCORRECT" | "NO_SCORE"): Promise<number> {
+  assertVerdict(verdict, ["INCORRECT", "NO_SCORE"]);
   const run = await requireActiveRun(db, runId);
-  if (run.phase !== "JUDGING") throw new GameError("Not in judging phase");
+  if (run.phase !== "JUDGING" || !run.activeClueId) throw new GameError("Not in judging phase");
   const res = await db
     .prepare(
-      `UPDATE Submission SET verdict = ?
-       WHERE runId = ? AND clueId = ? AND status != 'SKIPPED' AND verdict IS NULL AND scoreDelta IS NULL`
+      `UPDATE Submission SET verdict = ?3
+       WHERE runId = ?1 AND clueId = ?2 AND status != 'SKIPPED' AND verdict IS NULL AND scoreDelta IS NULL
+         AND ${STILL_JUDGING_SQL}`
     )
-    .bind(verdict, runId, run.activeClueId)
+    .bind(runId, run.activeClueId, verdict)
     .run();
   return res.meta.changes;
 }
@@ -300,46 +316,80 @@ export async function finalizeClue(db: D1Database, runId: number): Promise<void>
   const clue = await getClue(db, run.activeClueId);
   if (!clue) throw new GameError("Active clue not found");
 
-  const [subsRes, wagersRes] = await db.batch([
-    db.prepare("SELECT id, playerId, status, verdict FROM Submission WHERE runId = ? AND clueId = ?").bind(runId, clue.id),
-    db.prepare("SELECT playerId, amount FROM Wager WHERE runId = ? AND clueId = ?").bind(runId, clue.id),
-  ]);
-  const submissions = subsRes.results as { id: number; playerId: number; status: string; verdict: JudgeVerdict | null }[];
-  const wagerMap = new Map((wagersRes.results as { playerId: number; amount: number }[]).map((w) => [w.playerId, w.amount]));
-  const wagered = isWagerClue(clue);
+  // Friendly early refusal; the guard below re-checks it atomically.
+  const unjudged = await countUnjudged(db, runId, clue.id);
+  if (unjudged > 0) {
+    throw new GameError(`${unjudged} answer${unjudged === 1 ? "" : "s"} still need${unjudged === 1 ? "s" : ""} a verdict`);
+  }
 
-  const deltas = submissions.map((s) => {
-    let delta = 0;
-    if (s.status !== "SKIPPED" && (s.verdict === "CORRECT" || s.verdict === "INCORRECT")) {
-      const stake = wagered ? (wagerMap.get(s.playerId) ?? 0) : (clue.value ?? 0);
-      delta = s.verdict === "CORRECT" ? stake : -stake;
-    }
-    return { submissionId: s.id, playerId: s.playerId, delta };
-  });
+  // Stake per submission, evaluated inside the batch against the CURRENT rows.
+  // Wager clues stake the player's wager (missing = 0); regular clues the value.
+  const wagered = isWagerClue(clue);
+  const stake = wagered
+    ? `COALESCE((SELECT w.amount FROM Wager w
+                 WHERE w.runId = Submission.runId AND w.clueId = Submission.clueId AND w.playerId = Submission.playerId), 0)`
+    : "?3";
+  const stakeBinds = wagered ? [runId, clue.id] : [runId, clue.id, clue.value ?? 0];
 
   const statements = [
+    // Guard: clueId is NULL (→ NOT NULL violation, whole batch rolls back) unless
+    // the run is still JUDGING this clue AND every non-skipped answer has a verdict.
     db
       .prepare(
         `INSERT INTO PlayedClue (runId, clueId, playedAt) VALUES (?1,
            (SELECT activeClueId FROM GameRun
-            WHERE id = ?1 AND phase = 'JUDGING' AND status = 'ACTIVE' AND activeClueId = ?2),
+            WHERE id = ?1 AND phase = 'JUDGING' AND status = 'ACTIVE' AND activeClueId = ?2
+              AND NOT EXISTS (${UNJUDGED_SQL})),
            ?3)`
       )
       .bind(runId, clue.id, now()),
     db.prepare("UPDATE GameRun SET phase = 'RESULT' WHERE id = ? AND phase = 'JUDGING'").bind(runId),
-    ...deltas
-      .filter((d) => d.delta !== 0)
-      .map((d) => db.prepare("UPDATE Player SET score = score + ? WHERE id = ?").bind(d.delta, d.playerId)),
-    ...deltas.map((d) => db.prepare("UPDATE Submission SET scoreDelta = ? WHERE id = ?").bind(d.delta, d.submissionId)),
+    // Scores come from the verdicts as they are INSIDE this transaction — never
+    // from an earlier read a concurrent judge call could have made stale.
+    db
+      .prepare(
+        `UPDATE Submission SET scoreDelta = CASE
+           WHEN status = 'SKIPPED' THEN 0
+           WHEN verdict = 'CORRECT' THEN ${stake}
+           WHEN verdict = 'INCORRECT' THEN -(${stake})
+           ELSE 0 END
+         WHERE runId = ?1 AND clueId = ?2`
+      )
+      .bind(...stakeBinds),
+    db
+      .prepare(
+        `UPDATE Player SET score = score + (
+           SELECT s.scoreDelta FROM Submission s WHERE s.runId = ?1 AND s.clueId = ?2 AND s.playerId = Player.id)
+         WHERE runId = ?1
+           AND id IN (SELECT s.playerId FROM Submission s WHERE s.runId = ?1 AND s.clueId = ?2 AND s.scoreDelta != 0)`
+      )
+      .bind(runId, clue.id),
   ];
   try {
     await db.batch(statements);
   } catch (err) {
     if (isConstraintViolation(err)) {
-      throw new GameError("Cannot move JUDGING → RESULT: the game state changed (someone got there first)");
+      const left = await countUnjudged(db, runId, clue.id);
+      throw new GameError(
+        left > 0
+          ? `${left} answer${left === 1 ? "" : "s"} still need${left === 1 ? "s" : ""} a verdict`
+          : "Cannot move JUDGING → RESULT: the game state changed (someone got there first)"
+      );
     }
     throw err;
   }
+}
+
+/** Non-skipped answers on a clue that have no verdict yet (binds ?1 runId, ?2 clueId). */
+const UNJUDGED_SQL = `SELECT 1 FROM Submission u
+  WHERE u.runId = ?1 AND u.clueId = ?2 AND u.status != 'SKIPPED' AND u.verdict IS NULL`;
+
+async function countUnjudged(db: D1Database, runId: number, clueId: string): Promise<number> {
+  const row = await db
+    .prepare(`SELECT COUNT(*) AS n FROM (${UNJUDGED_SQL})`)
+    .bind(runId, clueId)
+    .first<{ n: number }>();
+  return row?.n ?? 0;
 }
 
 export async function returnToBoard(db: D1Database, runId: number): Promise<void> {
@@ -396,18 +446,28 @@ export async function advanceRound(db: D1Database, runId: number, force = false)
  * face value). Refused while a clue is in flight so a clue's nature can never
  * change between selectClue and finalizeClue.
  */
+/**
+ * Flips the quiz's Daily Double rule. Refused while ANY active run of the quiz
+ * — on screen or paused in the lobby — has a clue in flight, so a clue's nature
+ * (wagered or face value) never changes between selectClue and finalizeClue.
+ * The check sits inside the UPDATE, so it can't race a selectClue.
+ */
 export async function setDailyDoubles(db: D1Database, quizId: string, enabled: boolean): Promise<void> {
-  const followedId = await getFollowedRunId(db);
-  if (followedId) {
-    const run = await getRun(db, followedId);
-    if (run && run.status === "ACTIVE" && run.quizId === quizId && run.activeClueId) {
-      throw new GameError("Finish the current clue before changing the Daily Double rule");
-    }
-  }
+  if (typeof enabled !== "boolean") throw new GameError("Invalid setting");
   const quiz = await db.prepare("SELECT rules FROM Quiz WHERE id = ?").bind(quizId).first<{ rules: string }>();
   if (!quiz) throw new GameError("Quiz not found");
   const rules: QuizRules = { ...resolveRules(quiz.rules), dailyDoubles: enabled };
-  await db.prepare("UPDATE Quiz SET rules = ?, updatedAt = ? WHERE id = ?").bind(JSON.stringify(rules), now(), quizId).run();
+  const res = await db
+    .prepare(
+      `UPDATE Quiz SET rules = ?1, updatedAt = ?2 WHERE id = ?3
+         AND NOT EXISTS (SELECT 1 FROM GameRun r WHERE r.quizId = ?3 AND r.status = 'ACTIVE' AND r.activeClueId IS NOT NULL)`
+    )
+    .bind(JSON.stringify(rules), now(), quizId)
+    .run();
+  if (!res.meta.changes) {
+    const { terms } = await getSettings(db);
+    throw new GameError(`Finish the clue in progress (in this or a paused game) before changing the ${terms.wagerClue} rule`);
+  }
 }
 
 /** Host toggle: full-screen join QR on the TV (shown during BOARD; cleared when a clue is picked). */
