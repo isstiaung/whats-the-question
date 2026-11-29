@@ -30,6 +30,7 @@ export async function GET(request: NextRequest) {
   return new NextResponse(track.bytes, {
     headers: {
       "Content-Type": track.mime,
+      "X-Content-Type-Options": "nosniff",
       "Content-Length": String(track.size),
       ETag: etag,
       // The client requests ?v=<updatedAt>, so a new upload is a new URL.

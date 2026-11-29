@@ -20,6 +20,8 @@ function noticeText(notice: string | undefined, email: string | undefined): stri
       return "Google sign-in didn't finish. Try again.";
     case "google-cancelled":
       return "Google sign-in was cancelled.";
+    case "dev-sign-in":
+      return "Dev mode: open the sign-in link just printed in the dev server's terminal.";
     case "google-not-configured":
       return "Google sign-in isn't set up yet: GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are missing.";
     default:
