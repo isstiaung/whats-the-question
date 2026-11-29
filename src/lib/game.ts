@@ -7,6 +7,7 @@
 //   - wagers live in the Wager table and are the stake for DD/Final clues
 import { GameError, isConstraintViolation, isUniqueViolation } from "./db";
 import { resolveRules } from "./theme";
+import { newDeviceNonce } from "./auth";
 import { rotateJoinCode } from "./auth-store";
 import { getSettings } from "./settings-store";
 import {
@@ -504,7 +505,10 @@ export async function adjustScore(db: D1Database, runId: number, playerId: numbe
 
 // ---------------------------------------------------------------- player flow
 
-export async function joinRun(db: D1Database, name: string): Promise<{ playerId: number; runId: number }> {
+export async function joinRun(
+  db: D1Database,
+  name: string
+): Promise<{ playerId: number; runId: number; deviceNonce: string }> {
   const trimmed = name.trim();
   if (!trimmed) throw new GameError("Enter a name to join");
   if (trimmed.length > 24) throw new GameError("Name too long (24 characters max)");
@@ -512,17 +516,20 @@ export async function joinRun(db: D1Database, name: string): Promise<{ playerId:
   if (!runId) throw new GameError("No game is running yet — ask the host to start one");
   const run = await getRun(db, runId);
   if (!run || run.status !== "ACTIVE") throw new GameError("The current game has ended");
-  // Rejoin-by-name: same name in the same run returns the existing player (phone swap friendly).
+  // Rejoin-by-name: same name in the same run returns the existing player (phone
+  // swap friendly) — and moves it to THIS device: the fresh deviceNonce signs the
+  // previous phone out (it's told it's playing elsewhere), so a takeover shows.
+  const deviceNonce = newDeviceNonce();
   const row = await db
     .prepare(
-      `INSERT INTO Player (runId, name, createdAt) VALUES (?, ?, ?)
-       ON CONFLICT (runId, name) DO UPDATE SET name = excluded.name
+      `INSERT INTO Player (runId, name, createdAt, deviceNonce) VALUES (?, ?, ?, ?)
+       ON CONFLICT (runId, name) DO UPDATE SET deviceNonce = excluded.deviceNonce
        RETURNING id`
     )
-    .bind(runId, trimmed, now())
+    .bind(runId, trimmed, now(), deviceNonce)
     .first<{ id: number }>();
   if (!row) throw new GameError("Failed to join the game");
-  return { playerId: row.id, runId };
+  return { playerId: row.id, runId, deviceNonce };
 }
 
 async function requirePlayerInRun(db: D1Database, runId: number, playerId: number): Promise<{ id: number; score: number }> {

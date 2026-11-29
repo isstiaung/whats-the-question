@@ -79,18 +79,29 @@ async function verifyCookie(db: D1Database, cookie: string): Promise<Session | n
 
 /**
  * Which player the `jq_player` cookie says this browser is (null if missing or
- * forged). Like role cookies, re-checks once against a just-rotated key.
+ * forged; like role cookies, re-checks once against a just-rotated key), and
+ * whether it is still that player's device: `replaced` means the name has since
+ * joined on another phone, which now holds the player.
  */
 export async function resolvePlayer(
   db: D1Database,
   cookie: string | undefined
-): Promise<{ runId: number; playerId: number } | null> {
+): Promise<{ runId: number; playerId: number; replaced: boolean } | null> {
   if (!cookie) return null;
   const cached = await getSigningKey(db);
-  const player = await verifyPlayerToken(cached, cookie);
-  if (player) return player;
-  const current = await getSigningKey(db, Date.now(), true);
-  return current === cached ? null : verifyPlayerToken(current, cookie);
+  let token = await verifyPlayerToken(cached, cookie);
+  if (!token) {
+    const current = await getSigningKey(db, Date.now(), true);
+    token = current === cached ? null : await verifyPlayerToken(current, cookie);
+  }
+  if (!token) return null;
+  const row = await db
+    .prepare("SELECT deviceNonce FROM Player WHERE id = ? AND runId = ?")
+    .bind(token.playerId, token.runId)
+    .first<{ deviceNonce: string | null }>();
+  // No row: the player is gone — the poll reports playerNotFound, as before.
+  const replaced = !!row && !(row.deviceNonce && safeEqual(row.deviceNonce, token.nonce));
+  return { runId: token.runId, playerId: token.playerId, replaced };
 }
 
 /** The cookie's session, or null if it's forged, expired, or a host who was removed. */

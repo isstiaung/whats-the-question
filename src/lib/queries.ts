@@ -303,7 +303,11 @@ export async function pollHost(db: D1Database): Promise<HostPayload> {
   };
 }
 
-export async function pollPlay(db: D1Database, playerId: number | null): Promise<PlayPayload> {
+export async function pollPlay(
+  db: D1Database,
+  playerId: number | null,
+  opts: { playingElsewhere?: boolean } = {}
+): Promise<PlayPayload> {
   const empty: PlayPayload = {
     run: null,
     quiz: null,
@@ -311,6 +315,7 @@ export async function pollPlay(db: D1Database, playerId: number | null): Promise
     me: null,
     playerNotFound: false,
     newRunAvailable: false,
+    playingElsewhere: opts.playingElsewhere ?? false,
   };
   const followedId = await getFollowedRunId(db);
 
@@ -355,6 +360,7 @@ export async function pollPlay(db: D1Database, playerId: number | null): Promise
     me: null,
     playerNotFound: false,
     newRunAvailable: followedId !== null && player !== null && player.runId !== followedId,
+    playingElsewhere: empty.playingElsewhere,
   };
 
   if (player) {

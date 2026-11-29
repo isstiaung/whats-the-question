@@ -14,6 +14,9 @@ export const dynamic = "force-dynamic";
 export async function GET(request: NextRequest) {
   const db = await getDb();
   const self = await resolvePlayer(db, request.cookies.get(PLAYER_COOKIE)?.value);
-  const payload = await pollPlay(db, self?.playerId ?? null);
+  // A replaced device learns only that it's playing elsewhere — nothing of the player.
+  const payload = self?.replaced
+    ? await pollPlay(db, null, { playingElsewhere: true })
+    : await pollPlay(db, self?.playerId ?? null);
   return NextResponse.json(payload);
 }
