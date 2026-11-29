@@ -57,7 +57,6 @@ export async function judgeSubmission(runId: number, submissionId: number, verdi
 
 /** Gives every not-yet-judged answer on the active clue the same verdict. */
 export async function judgeRemaining(runId: number, verdict: "INCORRECT" | "NO_SCORE"): Promise<ActionResult<{ judged: number }>> {
-  if (verdict !== "INCORRECT" && verdict !== "NO_SCORE") return { ok: false, error: "Invalid verdict" };
   return wrap(async (db) => ({ judged: await game.judgeRemaining(db, runId, verdict) }));
 }
 

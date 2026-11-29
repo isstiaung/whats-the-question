@@ -56,7 +56,7 @@ This document is authoritative. Do not invent features not listed here.
 - Only ONE live game at a time: `startRun`/`resumeRun` atomically claim `activeRunId` (single D1 batch: insert → conditional claim → rollback-delete) and throw if a different ACTIVE run is on screen; a COMPLETED run on screen does not block
 - Exactly one active clue at a time per run; a clue plays once per run
 - Phase transitions are CONDITIONAL updates (`WHERE phase = expected`) — a lost race throws; scores can never apply twice
-- Score application happens once, in `finalizeClue`, in one atomic `db.batch` that also holds the PlayedClue marker and the JUDGING → RESULT flip. A D1 batch rolls back only when a statement ERRORS (a zero-row UPDATE doesn't), so a batch that must be all-or-nothing leads with a guard statement that raises a constraint violation when the precondition fails (finalize: PlayedClue insert whose clueId is NULL unless still JUDGING, and whose PK rejects a second finalize). Never split a phase flip from the writes that depend on it into separate calls
+- Score application happens once, in `finalizeClue`, in one atomic `db.batch` that also holds the PlayedClue marker and the JUDGING → RESULT flip. A D1 batch rolls back only when a statement ERRORS (a zero-row UPDATE doesn't), so a batch that must be all-or-nothing leads with a guard statement that raises a constraint violation when the precondition fails (finalize: PlayedClue insert whose clueId is NULL unless still JUDGING, and whose PK rejects a second finalize — the guard is also NULL while any non-skipped answer has no verdict). Deltas are computed in SQL inside that batch from the verdicts as they stand at commit time, never from an earlier read a concurrent judge call could have made stale. Never split a phase flip from the writes that depend on it into separate calls
 - `lockSubmissions` flips QUESTION → JUDGING and inserts the NO_ANSWER rows for wagerers in one batch
 - Player writes (answer, skip, wager) re-check the phase INSIDE the INSERT (`WHERE EXISTS … phase = ?`) — the JS-side phase check runs round trips earlier and the host may lock/reveal in between. Zero rows written = "too late", never a silent write into a later phase
 - Round transition is host-only; runs advance JEOPARDY → DOUBLE_JEOPARDY → FINAL_JEOPARDY → GAME_OVER
@@ -64,10 +64,10 @@ This document is authoritative. Do not invent features not listed here.
 - Scoring is additive (multiple winners allowed); everyone answers every clue
 
 ## Scoring rules
-- Host verdicts: CORRECT = +stake, INCORRECT = −stake, NO_SCORE (the host's "Skip") = 0. Player-SKIPPED rows are not judgeable and score 0. Every non-skipped row needs a verdict before finalize; `judgeRemaining` gives all still-unjudged rows INCORRECT or NO_SCORE in one go
+- Host verdicts: CORRECT = +stake, INCORRECT = −stake, NO_SCORE (the host's "Skip") = 0. Player-SKIPPED rows are not judgeable and score 0. Every non-skipped row needs a verdict before finalize (server-enforced, not just the disabled button); verdicts are validated at runtime (server actions accept arbitrary arguments); `judgeRemaining` gives all still-unjudged rows INCORRECT or NO_SCORE in one go
 - Regular clue: stake = the clue's value. There is no "penalize incorrect" rule any more (retired with migration 0005; `resolveRules`/`resolveSettings` drop it from stored JSON)
 - Daily Double & Final Jeopardy: stake is the player's wager (missing wager = 0)
-- `rules.dailyDoubles` (default TRUE): when false, Daily Double clues play as REGULAR clues (no wagering, face value, skippable) — poll payloads report `isDailyDouble: false` so no view renders DD chrome. Host-toggleable from /host (board view) and /studio; the toggle is refused while a clue is in flight so a clue's nature never changes between selectClue and finalizeClue. Final Jeopardy is unaffected
+- `rules.dailyDoubles` (default TRUE): when false, Daily Double clues play as REGULAR clues (no wagering, face value, skippable) — poll payloads report `isDailyDouble: false` so no view renders DD chrome. Host-toggleable from /host (board view) and /studio; the toggle is refused while ANY active run of the quiz — on screen or paused in the lobby — has a clue in flight (checked inside the UPDATE), so a clue's nature never changes between selectClue and finalizeClue. The studio's Theme & Rules save goes through the same guard. Final Jeopardy is unaffected
 - Wager bounds (server-enforced): DD max = max(score, round's top clue value); FJ max = max(0, score); min 0
 - At `lockSubmissions`, players who wagered but never answered get a NO_ANSWER submission the host must judge (their wager is at stake)
 - `scoreDelta` on each submission records exactly what was applied
@@ -91,7 +91,7 @@ This document is authoritative. Do not invent features not listed here.
 ## AI generation (dev machine only)
 - Runs `claude -p --output-format json` via `src/lib/generation.ts`; guarded by `NODE_ENV === "development"` — the deployed Worker cannot spawn processes
 - Full-quiz jobs are fire-and-forget promises tracked in GenerationJob; single-clue regeneration is synchronous
-- A dev-server restart kills in-flight jobs. `reapOrphanedGenerations` (run by the studio pages and the job poll) fails any RUNNING job this process isn't running (30s grace for jobs still starting) and returns its quiz to DRAFT so Retry works. Deleting a quiz kills its `claude` process first
+- A dev-server restart kills in-flight jobs. `reapOrphanedGenerations` (run by the studio pages and the job poll) fails any RUNNING job this process isn't running (30s grace for jobs still starting) and returns its quiz to DRAFT so Retry works. Deleting a quiz kills its `claude` process first. A job writes its result only while its row is still RUNNING (guard statement in the result batch), so a reaped or superseded job can never overwrite a newer one. Known limit: two dev servers on one `.wrangler/state` each see the other's jobs as orphans — run one
 - Publishing from the dev machine exports the quiz as SQL and pushes it to remote D1 with `npx wrangler d1 execute jeopardy-db --remote`. The export UPSERTs the Quiz row and replaces its categories (clues cascade) — never `DELETE FROM Quiz`: GameRun references played quizzes without a cascade, so a delete fails the push. The local status flips to PUBLISHED only after the push succeeds. Publishing overwrites the remote `rules` with the studio's (including a Daily Double toggle the host changed in prod)
 
 ## Development Commands
@@ -110,7 +110,7 @@ This document is authoritative. Do not invent features not listed here.
 - Prefer server actions for mutations; poll routes for reads
 - SQL lives in `src/lib` (game.ts = writes/state machine, queries.ts = poll payloads, studio.ts = builder reads) — keep it there
 - Fail loudly if invariants break (GameError); no placeholder UI; no TODO comments
-- The board must never receive answers outside RESULT, or question text during WAGERING; the host payload must never receive the answer — or players' answer text — before JUDGING (redaction happens server-side in queries.ts)
+- The board must never receive answers outside RESULT, or question text during WAGERING; the host payload must never receive the answer — or players' answer text — before JUDGING; the play payload carries a submission's verdict only in RESULT (the host can still change it during JUDGING). Redaction happens server-side in queries.ts
 - Settings: `src/lib/settings.ts` is pure and client-safe (types, defaults, presets, `resolveSettings`, `roundLabel`); `src/lib/settings-store.ts` holds D1 persistence + strict validation. Client components must never import the store (it pulls in the D1 layer)
 - Middleware matcher: exempt public files by exact name (`icon\.svg$`), never by extension pattern — a `.*\.svg` exemption also skips auth for page paths like `/studio/x.svg`
 

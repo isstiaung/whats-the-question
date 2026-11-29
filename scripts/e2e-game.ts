@@ -108,6 +108,13 @@ async function main() {
   check("skip has SKIPPED status", subCara.status === "SKIPPED");
 
   await game.judgeSubmission(db, runId, subAlice.id, "CORRECT");
+  check(
+    "phones don't see a provisional verdict during JUDGING",
+    (await pollPlay(db, alice.playerId)).me?.submission?.verdict === null
+  );
+  await expectGameError("bogus verdict rejected", () => game.judgeSubmission(db, runId, subBob.id, "BOGUS" as never));
+  await expectGameError("null verdict rejected", () => game.judgeSubmission(db, runId, subBob.id, null as never));
+  await expectGameError("judgeRemaining rejects CORRECT", () => game.judgeRemaining(db, runId, "CORRECT" as never));
   await game.judgeSubmission(db, runId, subBob.id, "NO_SCORE");
   await game.judgeSubmission(db, runId, subBob.id, "CLEAR"); // undo before finalize is fine
   await expectGameError("a player-skipped row can't be judged", () => game.judgeSubmission(db, runId, subCara.id, "CORRECT"));
@@ -180,6 +187,12 @@ async function main() {
   const ddJudging = await pollHost(db);
   const caraRow = ddJudging.submissions.find((s) => s.playerId === cara.playerId);
   check("no-answer wagerer surfaces as NO_ANSWER", caraRow?.status === "NO_ANSWER" && caraRow.wager === 400, caraRow);
+  const aliceBeforeRefused = await score(alice.playerId);
+  await expectGameError("finalize refused while answers are unjudged", () => game.finalizeClue(db, runId));
+  check(
+    "refused finalize changed nothing",
+    (await game.getRun(db, runId))!.phase === "JUDGING" && (await score(alice.playerId)) === aliceBeforeRefused
+  );
   await game.judgeSubmission(db, runId, ddJudging.submissions.find((s) => s.playerId === alice.playerId)!.id, "CORRECT");
   await game.judgeSubmission(db, runId, ddJudging.submissions.find((s) => s.playerId === bob.playerId)!.id, "INCORRECT");
   await game.judgeSubmission(db, runId, caraRow!.id, "INCORRECT");
@@ -278,6 +291,57 @@ async function main() {
   check("DD rule off: incorrect = −face value", (await score(cara.playerId)) === caraBeforeOff - ddOff.value, await score(cara.playerId));
   await game.returnToBoard(db, runId);
   await game.setDailyDoubles(db, "harry-potter", true);
+
+  // ---------- a second host tab re-judges while finalize is in flight ----------
+  const raceClue = (await db
+    .prepare(
+      `SELECT cl.id, cl.value FROM Clue cl JOIN Category c ON c.id = cl.categoryId
+       WHERE c.quizId = 'harry-potter' AND c.round = 'DOUBLE_JEOPARDY' AND cl.isDailyDouble = 0 ORDER BY cl.id LIMIT 1`
+    )
+    .first<{ id: string; value: number }>())!;
+  await game.selectClue(db, runId, raceClue.id);
+  await game.submitAnswer(db, runId, alice.playerId, raceClue.id, "first");
+  await game.submitAnswer(db, runId, cara.playerId, raceClue.id, "second");
+  await game.lockSubmissions(db, runId);
+  const raceSubs = (await pollHost(db)).submissions;
+  const raceAlice = raceSubs.find((s) => s.playerId === alice.playerId)!;
+  const raceCara = raceSubs.find((s) => s.playerId === cara.playerId)!;
+  await game.judgeSubmission(db, runId, raceAlice.id, "CORRECT");
+  await game.judgeSubmission(db, runId, raceCara.id, "NO_SCORE");
+  const raceBefore = { alice: await score(alice.playerId), cara: await score(cara.playerId) };
+  let injected = false;
+  // Lands the other tab's calls right before finalize's write batch — after its reads.
+  const racingDb = new Proxy(db, {
+    get(target, prop) {
+      if (prop === "batch") {
+        return async (stmts: D1PreparedStatement[]) => {
+          if (!injected) {
+            injected = true;
+            await game.judgeSubmission(target, runId, raceAlice.id, "INCORRECT");
+            await game.judgeSubmission(target, runId, raceCara.id, "INCORRECT");
+          }
+          return target.batch(stmts);
+        };
+      }
+      const v = Reflect.get(target, prop);
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  }) as D1Database;
+  await game.finalizeClue(racingDb, runId);
+  check("race was injected", injected);
+  check(
+    "scores follow the verdicts at commit time",
+    (await score(alice.playerId)) === raceBefore.alice - raceClue.value &&
+      (await score(cara.playerId)) === raceBefore.cara - raceClue.value,
+    { alice: (await score(alice.playerId)) - raceBefore.alice, cara: (await score(cara.playerId)) - raceBefore.cara }
+  );
+  const raceRows = (await pollBoard(db)).results ?? [];
+  check(
+    "verdict and applied delta never disagree",
+    raceRows.length === 2 && raceRows.every((r) => r.verdict === "INCORRECT" && r.scoreDelta === -raceClue.value),
+    raceRows
+  );
+  await game.returnToBoard(db, runId);
   await game.advanceRound(db, runId, true);
   check("now FINAL_JEOPARDY", (await game.getRun(db, runId))!.activeRound === "FINAL_JEOPARDY");
 
@@ -305,6 +369,22 @@ async function main() {
   check("FJ goes through RESULT with answer revealed", fjResult.run?.phase === "RESULT" && !!fjResult.revealAnswer);
   await game.returnToBoard(db, runId);
   await expectGameError("played Final Jeopardy cannot restart", () => game.startFinalJeopardy(db, runId));
+
+  const audit = await db
+    .prepare(
+      `SELECT
+         (SELECT COUNT(*) FROM Submission WHERE runId = ?1 AND scoreDelta IS NOT NULL AND NOT (
+            (status = 'SKIPPED' AND scoreDelta = 0) OR (verdict = 'NO_SCORE' AND scoreDelta = 0)
+            OR (verdict = 'CORRECT' AND scoreDelta >= 0) OR (verdict = 'INCORRECT' AND scoreDelta <= 0))) AS mismatched,
+         (SELECT COUNT(*) FROM Submission WHERE runId = ?1 AND status != 'SKIPPED' AND verdict IS NULL) AS unjudged,
+         (SELECT SUM(score) FROM Player WHERE runId = ?1) AS scores,
+         (SELECT SUM(scoreDelta) FROM Submission WHERE runId = ?1) AS deltas`
+    )
+    .bind(runId)
+    .first<{ mismatched: number; unjudged: number; scores: number; deltas: number }>();
+  check("audit: every applied delta matches its verdict", audit?.mismatched === 0, audit);
+  check("audit: no finalized clue left an answer unjudged", audit?.unjudged === 0, audit);
+  check("audit: scores equal the sum of the audit trail", audit?.scores === audit?.deltas, audit);
 
   await game.endGame(db, runId);
   const done = await game.getRun(db, runId);
@@ -366,6 +446,36 @@ async function main() {
   const raceWinner = (raceWins[0] as PromiseFulfilledResult<number>).value;
   check("winner owns the screens", (await game.getFollowedRunId(db)) === raceWinner);
   await game.endGame(db, raceWinner);
+
+  // ---------- a paused game mid-clue blocks the wager-clue rule ----------
+  await game.exitToLobby(db);
+  const pausedRun = await game.startRun(db, "kollywood", "paused mid-clue");
+  const pat = await game.joinRun(db, "Pat");
+  const kDd = (await db
+    .prepare(
+      `SELECT cl.id FROM Clue cl JOIN Category c ON c.id = cl.categoryId
+       WHERE c.quizId = 'kollywood' AND c.round = 'JEOPARDY' AND cl.isDailyDouble = 1 LIMIT 1`
+    )
+    .first<{ id: string }>())!;
+  await game.selectClue(db, pausedRun, kDd.id);
+  await game.submitWager(db, pausedRun, pat.playerId, kDd.id, 5);
+  await game.revealQuestion(db, pausedRun);
+  await game.submitAnswer(db, pausedRun, pat.playerId, kDd.id, "nope");
+  await game.lockSubmissions(db, pausedRun);
+  await game.judgeSubmission(db, pausedRun, (await pollHost(db)).submissions[0].id, "INCORRECT");
+  await game.exitToLobby(db);
+  const otherRun = await game.startRun(db, "kollywood", "other night");
+  await expectGameError("rule toggle refused while a paused game has a clue in flight", () =>
+    game.setDailyDoubles(db, "kollywood", false)
+  );
+  await game.endGame(db, otherRun);
+  await game.resumeRun(db, pausedRun);
+  await game.finalizeClue(db, pausedRun);
+  check(
+    "paused wager clue still scores its wager",
+    (await db.prepare("SELECT score FROM Player WHERE id = ?").bind(pat.playerId).first<{ score: number }>())?.score === -5
+  );
+  await game.endGame(db, pausedRun);
 
   // ---------- re-publishing a quiz that has recorded games ----------
   // The studio pushes exportQuizSql to remote D1; GameRun rows reference the

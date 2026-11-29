@@ -5,7 +5,8 @@ import { getDb, GameError } from "@/lib/db";
 import { cancelGeneration, generationAvailable, regenerateClue as regenClue, runFullGeneration } from "@/lib/generation";
 import { pushQuizToRemote } from "@/lib/publish";
 import { requireHost } from "@/lib/server-auth";
-import { DEFAULT_THEME } from "@/lib/theme";
+import { setDailyDoubles } from "@/lib/game";
+import { DEFAULT_THEME, resolveRules } from "@/lib/theme";
 import { getSettings } from "@/lib/settings-store";
 import type { ActionResult, QuizRules, QuizTheme } from "@/lib/types";
 
@@ -154,11 +155,18 @@ export async function updateQuizMeta(
   return wrap(async (db) => {
     const title = fields.title.trim();
     if (!title) throw new GameError("Title is required");
-    const res = await db
-      .prepare("UPDATE Quiz SET title = ?, description = ?, theme = ?, rules = ?, updatedAt = ? WHERE id = ?")
-      .bind(title, fields.description?.trim() || null, JSON.stringify(fields.theme), JSON.stringify(fields.rules), Date.now(), quizId)
+    const current = await db.prepare("SELECT rules FROM Quiz WHERE id = ?").bind(quizId).first<{ rules: string }>();
+    if (!current) throw new GameError("Quiz not found");
+    // Rules change only through the guarded game helper (refused mid-clue), never
+    // as client-supplied JSON.
+    const dailyDoubles = fields.rules?.dailyDoubles;
+    if (typeof dailyDoubles === "boolean" && dailyDoubles !== resolveRules(current.rules).dailyDoubles) {
+      await setDailyDoubles(db, quizId, dailyDoubles);
+    }
+    await db
+      .prepare("UPDATE Quiz SET title = ?, description = ?, theme = ?, updatedAt = ? WHERE id = ?")
+      .bind(title, fields.description?.trim() || null, JSON.stringify(fields.theme), Date.now(), quizId)
       .run();
-    if (!res.meta.changes) throw new GameError("Quiz not found");
     revalidatePath(`/studio/${quizId}`);
   });
 }
