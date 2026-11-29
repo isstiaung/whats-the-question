@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
+import { reapOrphanedGenerations } from "@/lib/generation";
 
 export const dynamic = "force-dynamic";
 
@@ -8,6 +9,7 @@ export async function GET(request: NextRequest) {
   const quizId = request.nextUrl.searchParams.get("quizId");
   if (!quizId) return NextResponse.json({ error: "quizId required" }, { status: 400 });
   const db = await getDb();
+  await reapOrphanedGenerations(db, quizId);
   const [jobRes, quizRes] = await db.batch([
     db
       .prepare("SELECT id, scope, status, error, createdAt, finishedAt FROM GenerationJob WHERE quizId = ? AND scope = 'FULL' ORDER BY id DESC LIMIT 1")

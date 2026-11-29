@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { getDb } from "@/lib/db";
-import { generationAvailable } from "@/lib/generation";
+import { generationAvailable, reapOrphanedGenerations } from "@/lib/generation";
 import { listQuizzes } from "@/lib/studio";
 import { getSettings } from "@/lib/settings-store";
 import { NewQuizForm } from "./components/NewQuizForm";
@@ -20,6 +20,7 @@ function formatDate(ms: number): string {
 
 export default async function StudioPage() {
   const db = await getDb();
+  await reapOrphanedGenerations(db);
   const quizzes = await listQuizzes(db);
   const { appName } = await getSettings(db);
   const canGenerate = generationAvailable();
