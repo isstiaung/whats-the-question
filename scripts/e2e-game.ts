@@ -628,15 +628,34 @@ async function main() {
   check("old cookie fails through resolveRole too", (await auth.resolveRole(db, playerToken)) === null && (await auth.resolveRole(db, hostToken)) === null);
 
   // ---------- auth: which player a browser is ----------
-  const meToken = await issuePlayerToken(newKey, 12, 34);
-  check("player cookie names its run and player", JSON.stringify(await verifyPlayerToken(newKey, meToken)) === '{"runId":12,"playerId":34}');
-  const [, , , meSig] = meToken.split(".");
-  check("swapping the playerId in a player cookie is rejected", (await verifyPlayerToken(newKey, `pl.12.35.${meSig}`)) === null);
-  check("non-canonical numbers rejected", (await verifyPlayerToken(newKey, `pl.12.3.4e1.${meSig}`)) === null && (await verifyPlayerToken(newKey, `pl.1.2e1.${meSig}`)) === null);
+  const nonceA = "0123456789abcdef0123456789abcdef";
+  const meToken = await issuePlayerToken(newKey, 12, 34, nonceA);
+  check("player cookie names its run, player and device", JSON.stringify(await verifyPlayerToken(newKey, meToken)) === `{"runId":12,"playerId":34,"nonce":"${nonceA}"}`);
+  const meSig = meToken.split(".")[4];
+  check("swapping the playerId in a player cookie is rejected", (await verifyPlayerToken(newKey, `pl.12.35.${nonceA}.${meSig}`)) === null);
+  check("swapping the device nonce is rejected", (await verifyPlayerToken(newKey, `pl.12.34.${"f".repeat(32)}.${meSig}`)) === null);
+  check("non-canonical numbers rejected", (await verifyPlayerToken(newKey, `pl.1.2e1.${nonceA}.${meSig}`)) === null);
   check("a role cookie is never a player cookie", (await verifyPlayerToken(newKey, await issueToken(newKey, "player"))) === null);
   check("a player cookie is never a role cookie", (await verifyToken(newKey, meToken)) === null);
-  check("resolvePlayer accepts the current key", (await auth.resolvePlayer(db, meToken))?.playerId === 34);
-  check("resolvePlayer rejects an old key's cookie", (await auth.resolvePlayer(db, await issuePlayerToken(key, 12, 34))) === null);
+  check("resolvePlayer: an unknown player is not 'replaced' (the poll reports it gone)", (await auth.resolvePlayer(db, meToken))?.replaced === false);
+  check("resolvePlayer rejects an old key's cookie", (await auth.resolvePlayer(db, await issuePlayerToken(key, 12, 34, nonceA))) === null);
+
+  // ---------- one device per player ----------
+  const deviceRun = await game.startRun(db, "harry-potter", "device test");
+  const firstPhone = await game.joinRun(db, "Dana");
+  const firstCookie = await issuePlayerToken(newKey, firstPhone.runId, firstPhone.playerId, firstPhone.deviceNonce);
+  check("a fresh join is this device's player", (await auth.resolvePlayer(db, firstCookie))?.replaced === false);
+  const secondPhone = await game.joinRun(db, "  Dana ");
+  const secondCookie = await issuePlayerToken(newKey, secondPhone.runId, secondPhone.playerId, secondPhone.deviceNonce);
+  check("rejoining by name keeps the same player", secondPhone.playerId === firstPhone.playerId && secondPhone.deviceNonce !== firstPhone.deviceNonce);
+  check("…and moves it to the new phone", (await auth.resolvePlayer(db, secondCookie))?.replaced === false);
+  check("…signing the old phone out", (await auth.resolvePlayer(db, firstCookie))?.replaced === true);
+  const elsewhere = await pollPlay(db, null, { playingElsewhere: true });
+  check("the old phone's poll carries nothing of the player", elsewhere.me === null && elsewhere.playingElsewhere === true);
+  check("…and shows the name screen", playScreen({ hydrated: true, storedPlayerId: firstPhone.playerId, payload: elsewhere, loading: false }) === "JOIN");
+  check("an ordinary poll is not 'elsewhere'", (await pollPlay(db, secondPhone.playerId)).playingElsewhere === false);
+  await game.endGame(db, deviceRun);
+  await game.exitToLobby(db);
 
   // ---------- auth: post-sign-in redirects stay on this site ----------
   const offsite = ["//evil.example", "/\\evil.example", "/.//evil.example/x", "/%2e//evil.example", "/x/..//evil.example", "/./\\evil.example", "https://evil.example/", "javascript:alert(1)"];
