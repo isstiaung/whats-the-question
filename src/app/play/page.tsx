@@ -74,7 +74,9 @@ export default function PlayPage() {
 
   const renderContent = () => {
     if (screen === "LOADING") return <LoadingScreen />;
-    if (screen === "JOIN") return <LoginForm theme={quiz ? theme : null} onLogin={login} />;
+    if (screen === "JOIN") {
+      return <LoginForm theme={quiz ? theme : null} onLogin={login} playingElsewhere={payload?.playingElsewhere ?? false} />;
+    }
     if (screen === "NEW_RUN") return <NewRunView onJoinNew={logout} />;
     if (screen === "GAME_OVER") return <GameOverView playerName={name} finalScore={score} theme={theme} />;
 

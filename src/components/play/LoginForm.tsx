@@ -10,9 +10,11 @@ type LoginFormProps = {
   /** The running quiz's theme, or null before a game starts (falls back to the app name). */
   theme: QuizTheme | null;
   onLogin: (playerId: number, runId: number) => void;
+  /** Set when this phone was signed out because its name joined on another phone. */
+  playingElsewhere?: boolean;
 };
 
-export function LoginForm({ theme, onLogin }: LoginFormProps) {
+export function LoginForm({ theme, onLogin, playingElsewhere = false }: LoginFormProps) {
   const { appName } = useSettings();
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -51,6 +53,12 @@ export function LoginForm({ theme, onLogin }: LoginFormProps) {
             {theme && <h2 className="font-clue text-xl text-slate-200 mt-2">{theme.loginSubheading}</h2>}
           </div>
 
+          {playingElsewhere && (
+            <p role="status" className="mb-5 rounded-xl border border-line bg-black/30 p-3 text-sm text-slate-300">
+              You&apos;re now playing on another phone. Enter your name to play on this one instead.
+            </p>
+          )}
+
           <form onSubmit={handleSubmit} className="space-y-5">
             <div>
               <label htmlFor="name" className={`${EYEBROW} block mb-2`}>
@@ -68,7 +76,7 @@ export function LoginForm({ theme, onLogin }: LoginFormProps) {
                 className={`w-full px-4 py-4 text-xl ${FIELD}`}
               />
               <p className="text-slate-400 text-sm mt-2">
-                Played already? Use the same name to rejoin as the same player.
+                Played already? Use the same name to rejoin as the same player (your other phone gets signed out).
               </p>
             </div>
 

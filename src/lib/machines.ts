@@ -178,6 +178,8 @@ export function playScreen(input: {
   if (storedPlayerId === null) return "JOIN";
   // A different, joinable run is now the followed run: offer the jump.
   if (payload?.newRunAvailable) return "NEW_RUN";
+  // Signed out because this name joined on another phone: back to the name screen.
+  if (payload?.playingElsewhere) return "JOIN";
   // Stored identity the poll hasn't confirmed (yet): spinner while loading, else re-join.
   if (!payload?.me) return loading ? "LOADING" : "JOIN";
   const run = payload.run;
