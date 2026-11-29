@@ -10,6 +10,7 @@ import type {
   HostLobby,
   HostPayload,
   HostSubmission,
+  JudgeVerdict,
   PastRun,
   PlayPayload,
   PlayerPublic,
@@ -160,7 +161,7 @@ async function buildShared(db: D1Database) {
       .bind(run.activeClueId ?? "__none__"),
     db
       .prepare(
-        `SELECT s.id, s.playerId, p.name AS playerName, s.status, s.answerText, s.isCorrect, s.scoreDelta, s.submittedAt,
+        `SELECT s.id, s.playerId, p.name AS playerName, s.status, s.answerText, s.verdict, s.scoreDelta, s.submittedAt,
                 w.amount AS wager
          FROM Submission s
          JOIN Player p ON p.id = s.playerId
@@ -178,10 +179,7 @@ async function buildShared(db: D1Database) {
   const categories = boardRound ? groupCategories(cellsRes.results as Parameters<typeof groupCategories>[0], rules) : [];
   const players = playersRes.results as PlayerPublic[];
   const clueRow = (clueRes.results[0] as ClueJoinRow | undefined) ?? null;
-  const submissions = (subsRes.results as (Omit<HostSubmission, "isCorrect"> & { isCorrect: number | null })[]).map((s) => ({
-    ...s,
-    isCorrect: s.isCorrect === null ? null : !!s.isCorrect,
-  }));
+  const submissions = subsRes.results as HostSubmission[];
   const wagerCount = (wagerCountRes.results[0] as { n: number } | undefined)?.n ?? 0;
   // Joining only makes sense while the game is live.
   const joinRow = authRes.results[0] as { joinCode: string | null; joinOverlay: number } | undefined;
@@ -197,7 +195,7 @@ function resultsFromSubmissions(submissions: HostSubmission[]): ResultRow[] {
     playerName: s.playerName,
     status: s.status,
     answerText: s.answerText,
-    isCorrect: s.isCorrect,
+    verdict: s.verdict,
     scoreDelta: s.scoreDelta,
     wager: s.wager,
   }));
@@ -356,7 +354,7 @@ export async function pollPlay(db: D1Database, playerId: number | null): Promise
   };
 
   if (player) {
-    type SubRow = { status: HostSubmission["status"]; answerText: string | null; isCorrect: number | null; scoreDelta: number | null };
+    type SubRow = { status: HostSubmission["status"]; answerText: string | null; verdict: JudgeVerdict | null; scoreDelta: number | null };
     let clueRow: ClueJoinRow | null = null;
     let wager: number | null = null;
     let maxWager: number | null = null;
@@ -372,7 +370,7 @@ export async function pollPlay(db: D1Database, playerId: number | null): Promise
           )
           .bind(run.activeClueId),
         db
-          .prepare("SELECT status, answerText, isCorrect, scoreDelta FROM Submission WHERE runId = ? AND clueId = ? AND playerId = ?")
+          .prepare("SELECT status, answerText, verdict, scoreDelta FROM Submission WHERE runId = ? AND clueId = ? AND playerId = ?")
           .bind(run.id, run.activeClueId, player.id),
         db.prepare("SELECT amount FROM Wager WHERE runId = ? AND clueId = ? AND playerId = ?").bind(run.id, run.activeClueId, player.id),
       ]);
@@ -403,7 +401,7 @@ export async function pollPlay(db: D1Database, playerId: number | null): Promise
         ? {
             status: subRow.status,
             answerText: subRow.answerText,
-            isCorrect: subRow.isCorrect === null ? null : !!subRow.isCorrect,
+            verdict: subRow.verdict,
             scoreDelta: subRow.scoreDelta,
           }
         : null,

@@ -31,7 +31,7 @@ This document is authoritative. Do not invent features not listed here.
 - **Media**: host-uploaded files keyed by name (only `themeMusic`), base64 TEXT — D1 returns BLOBs as number arrays, too slow to rebuild in the Workers CPU budget. Raw cap 1.4MB (D1 row limit 2MB after base64)
 - **Player**: per-run (unique name within a run; same name rejoins)
 - **PlayedClue**: per-run played set (clues replay across runs)
-- **Submission**: per run+clue+player, status ANSWERED|SKIPPED|NO_ANSWER, isCorrect (null until judged), scoreDelta (the applied points — audit trail)
+- **Submission**: per run+clue+player, status ANSWERED|SKIPPED|NO_ANSWER, `verdict` CORRECT|INCORRECT|NO_SCORE (null until judged; migration 0005 — the old `isCorrect` column stays only for pre-0005 code, nothing reads it), scoreDelta (the applied points — audit trail)
 - **Wager**: per run+clue+player — used for Daily Doubles AND Final Jeopardy
 - **GenerationJob**: AI generation bookkeeping (FULL quiz or single CLUE)
 
@@ -64,9 +64,10 @@ This document is authoritative. Do not invent features not listed here.
 - Scoring is additive (multiple winners allowed); everyone answers every clue
 
 ## Scoring rules
-- Regular clue: correct = +value; incorrect = −value only if `rules.penalizeIncorrect` (default FALSE — family friendly); unjudged/skipped = 0
-- Daily Double & Final Jeopardy: stake is the player's wager (missing wager = 0); correct = +wager, incorrect = −wager — always, regardless of penalizeIncorrect
-- `rules.dailyDoubles` (default TRUE): when false, Daily Double clues play as REGULAR clues (no wagering, face value, penalizeIncorrect applies, skippable) — poll payloads report `isDailyDouble: false` so no view renders DD chrome. Host-toggleable from /host (board view) and /studio; the toggle is refused while a clue is in flight so a clue's nature never changes between selectClue and finalizeClue. Final Jeopardy is unaffected
+- Host verdicts: CORRECT = +stake, INCORRECT = −stake, NO_SCORE (the host's "Skip") = 0. Player-SKIPPED rows are not judgeable and score 0. Every non-skipped row needs a verdict before finalize; `judgeRemaining` gives all still-unjudged rows INCORRECT or NO_SCORE in one go
+- Regular clue: stake = the clue's value. There is no "penalize incorrect" rule any more (retired with migration 0005; `resolveRules`/`resolveSettings` drop it from stored JSON)
+- Daily Double & Final Jeopardy: stake is the player's wager (missing wager = 0)
+- `rules.dailyDoubles` (default TRUE): when false, Daily Double clues play as REGULAR clues (no wagering, face value, skippable) — poll payloads report `isDailyDouble: false` so no view renders DD chrome. Host-toggleable from /host (board view) and /studio; the toggle is refused while a clue is in flight so a clue's nature never changes between selectClue and finalizeClue. Final Jeopardy is unaffected
 - Wager bounds (server-enforced): DD max = max(score, round's top clue value); FJ max = max(0, score); min 0
 - At `lockSubmissions`, players who wagered but never answered get a NO_ANSWER submission the host must judge (their wager is at stake)
 - `scoreDelta` on each submission records exactly what was applied
@@ -84,7 +85,7 @@ This document is authoritative. Do not invent features not listed here.
 - **/settings** — host-only, works in production: app name, game terms, UI theme (presets + 7 colors, live preview, override-quiz-colors), default rules for new quizzes, theme music (upload/replace/remove via `/api/settings/music`, enabled, volume), Devices (one-time TV pairing code, sign out all devices — immediate actions, not part of the Save draft). Settings are read once per page load by the root layout (`getSettings`) and shared via `SettingsProvider` — NOT polled, so open screens update on their next load
 - **/board** — TV (host or screen role). Join QR: full-board lobby card while no players have joined, a small QR + code in the score bar after (click to enlarge locally), full screen when the host toggles "Show on TV". BOARD=grid, WAGERING=category only (never the question), QUESTION=question, JUDGING=question+badge, RESULT=answer + per-player deltas, GAME_OVER=podium. Never shows inputs or answers early
 - **/play** — phone. ENTER NAME → WAIT → (WAGER) → ANSWER → RESULT → WAIT. One submission per clue; wagers editable until reveal; skip only on regular clues; wake-lock held; stale identity auto-logs-out; "new game starting" prompt when the host starts a different run
-- **/host** — control panel + lobby (start/resume/end runs, past-run scores) + judging (verdicts CORRECT/INCORRECT/CLEAR, stake preview, gate on all judged) + scoreboard with custom ± adjustments. The host may be playing too: the answer — and other players' answer text (QUESTION shows only who answered/skipped) — appears only from JUDGING (after lockSubmissions), and WAGERING hides the question like everywhere else
+- **/host** — control panel + lobby (start/resume/end runs, past-run scores) + judging (per answer Correct / Incorrect / Skip with the points each applies, click again = CLEAR; "mark the rest" bulk action; gate on all judged) + scoreboard with custom ± adjustments. The host may be playing too: the answer — and other players' answer text (QUESTION shows only who answered/skipped) — appears only from JUDGING (after lockSubmissions), and WAGERING hides the question like everywhere else
 - **/studio** — quiz builder, DEV-ONLY (middleware 404s `/api/studio` and redirects `/studio` → `/` outside development): prompt → `claude -p` generates 6×5 + 6×5 + final (+theme) → review each clue, edit or regenerate individual clues with notes → publish (validates board shape, pushes to remote D1)
 
 ## AI generation (dev machine only)
