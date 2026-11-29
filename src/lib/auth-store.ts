@@ -9,6 +9,7 @@ import {
   normalizeCode,
   normalizeEmail,
   safeEqual,
+  verifyPlayerToken,
   verifyToken,
   type HostEntry,
   type Role,
@@ -50,6 +51,22 @@ export async function rotateSigningKey(db: D1Database): Promise<string> {
   return key;
 }
 
+/**
+ * "Sign out all devices": a new signing key voids every role and player cookie,
+ * and the join code rotates and any pairing code is voided in the same write, so
+ * a kicked phone can't walk straight back in through an old /join?code= link.
+ * (PLAYER_PASSWORD is an env secret — change it with `wrangler secret put`.)
+ */
+export async function signOutEverything(db: D1Database): Promise<string> {
+  const key = randomHex(32);
+  await db
+    .prepare("UPDATE AuthState SET signingKey = ?, joinCode = ?, pairCode = NULL, pairExpiresAt = NULL WHERE id = 1")
+    .bind(key, randomCode())
+    .run();
+  cachedKey = { value: key, fetchedAt: Date.now() };
+  return key;
+}
+
 async function verifyCookie(db: D1Database, cookie: string): Promise<Session | null> {
   const cached = await getSigningKey(db);
   const session = await verifyToken(cached, cookie);
@@ -58,6 +75,22 @@ async function verifyCookie(db: D1Database, cookie: string): Promise<Session | n
   // the host a cookie under the NEW key): re-read it once before rejecting.
   const current = await getSigningKey(db, Date.now(), true);
   return current === cached ? null : verifyToken(current, cookie);
+}
+
+/**
+ * Which player the `jq_player` cookie says this browser is (null if missing or
+ * forged). Like role cookies, re-checks once against a just-rotated key.
+ */
+export async function resolvePlayer(
+  db: D1Database,
+  cookie: string | undefined
+): Promise<{ runId: number; playerId: number } | null> {
+  if (!cookie) return null;
+  const cached = await getSigningKey(db);
+  const player = await verifyPlayerToken(cached, cookie);
+  if (player) return player;
+  const current = await getSigningKey(db, Date.now(), true);
+  return current === cached ? null : verifyPlayerToken(current, cookie);
 }
 
 /** The cookie's session, or null if it's forged, expired, or a host who was removed. */

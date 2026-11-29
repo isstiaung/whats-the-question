@@ -79,8 +79,11 @@ export default function PlayPage() {
     if (screen === "GAME_OVER") return <GameOverView playerName={name} finalScore={score} theme={theme} />;
 
     // The clue screens need a confirmed player, a run and a clue; playScreen
-    // guarantees them, these checks just let TypeScript see it.
-    if (screen === "WAITING" || playerId === null || !activeClue || runId === null) {
+    // guarantees them, these checks let TypeScript see it.
+    // Act as the player the server confirmed (from the signed jq_player cookie),
+    // not the localStorage hint.
+    const actingId = payload?.me?.player.id ?? null;
+    if (screen === "WAITING" || actingId === null || !activeClue || runId === null) {
       return <WaitingView playerName={name} score={score} roundLabel={roundLabel} />;
     }
 
@@ -89,7 +92,7 @@ export default function PlayPage() {
         <WagerForm
           key={activeClue.id}
           runId={runId}
-          playerId={playerId}
+          playerId={actingId}
           clueId={activeClue.id}
           categoryName={activeClue.categoryName}
           maxWager={maxWager}
@@ -107,7 +110,7 @@ export default function PlayPage() {
         <AnswerForm
           key={activeClue.id}
           runId={runId}
-          playerId={playerId}
+          playerId={actingId}
           clueId={activeClue.id}
           question={activeClue.question ?? ""}
           categoryName={activeClue.categoryName}

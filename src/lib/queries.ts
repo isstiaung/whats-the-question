@@ -209,7 +209,11 @@ export async function pollBoard(db: D1Database): Promise<BoardPayload> {
   return {
     run: toRunPublic(run),
     quiz: toQuizPublic(quiz),
-    categories,
+    // The TV learns a cell is a wager clue only once it's picked (activeClue says so).
+    categories: categories.map((c) => ({
+      ...c,
+      clues: c.clues.map((cl) => (cl.isPlayed ? cl : { ...cl, isDailyDouble: false })),
+    })),
     activeClue: clueRow ? shapeClue(clueRow, run.phase, true, rules) : null,
     revealAnswer: isResult && clueRow ? clueRow.answer : null,
     players,

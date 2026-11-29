@@ -49,5 +49,9 @@ export const config = {
   // Everything except the unlock, QR-join and Google sign-in flows, Next internals, and the exact
   // public media files. List files by name: a pattern like `.*\.svg` would also
   // match `/studio/x.svg` and skip auth for any page path containing it.
-  matcher: ["/((?!unlock|api/unlock|join|auth/google|_next/static|_next/image|favicon\\.ico$|apple-icon\\.png$|icon\\.svg$).*)"],
+  // The public flows are anchored to a whole path segment, so `/joinx` or
+  // `/unlock-admin` can never inherit their exemption.
+  matcher: [
+    "/((?!(?:unlock|api/unlock|join|auth/google)(?:/|$)|_next/static|_next/image|favicon\\.ico$|apple-icon\\.png$|icon\\.svg$).*)",
+  ],
 };

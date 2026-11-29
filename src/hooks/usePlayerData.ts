@@ -40,9 +40,9 @@ function subscribe(callback: () => void): () => void {
   };
 }
 
-async function fetchPlay(playerId: number | null): Promise<PlayPayload> {
-  const qs = playerId ? `?playerId=${playerId}` : "";
-  const res = await fetch(`/api/poll/play${qs}`);
+// Who the player is comes from the signed jq_player cookie, not the URL.
+async function fetchPlay(): Promise<PlayPayload> {
+  const res = await fetch("/api/poll/play");
   if (!res.ok) throw new Error(`Play poll failed: ${res.status}`);
   return res.json();
 }
@@ -71,7 +71,7 @@ export function usePlayerData() {
   const playerId = stored?.playerId ?? null;
   const query = useQuery({
     queryKey: ["poll", "play", playerId],
-    queryFn: () => fetchPlay(playerId),
+    queryFn: fetchPlay,
     enabled: isHydrated,
     refetchInterval: POLL_MS,
     refetchIntervalInBackground: false,
