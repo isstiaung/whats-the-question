@@ -1,8 +1,13 @@
 // QR target: /join?code=XXXXXX (the TV shows it). A valid join code signs the
-// phone in as a player and lands it on /play. Same rate limit as /api/unlock.
+// phone in as a player and lands it on /play. Deliberately outside the failed-
+// attempt limit: every phone at a party shares one IP, so ten scans of a stale
+// QR would otherwise lock the whole household out — correct codes included.
+// Guessing is hopeless anyway (31^6 codes, new every game) and only yields the
+// player role the TV hands out. /api/unlock keeps the limit for passwords and
+// TV pairing codes.
 import { NextRequest, NextResponse } from "next/server";
 import { AUTH_COOKIE } from "@/lib/auth";
-import { clearFailures, clientIp, matchJoinCode, recordFailure, resolveRole, retryAfterMs } from "@/lib/auth-store";
+import { matchJoinCode, resolveRole } from "@/lib/auth-store";
 import { getDb } from "@/lib/db";
 import { setSessionCookie } from "@/lib/session-cookie";
 
@@ -21,16 +26,9 @@ export async function GET(request: NextRequest) {
     url.searchParams.set("notice", reason);
     return NextResponse.redirect(url);
   };
-  const ip = clientIp(request.headers);
-  if ((await retryAfterMs(db, ip)) > 0) return fail("too-many");
-
   const code = request.nextUrl.searchParams.get("code") ?? "";
   // Only join codes are accepted here — never passwords or TV pairing codes in a URL.
-  if (!(await matchJoinCode(db, code))) {
-    await recordFailure(db, ip);
-    return fail("bad-code");
-  }
-  await clearFailures(db, ip);
+  if (!(await matchJoinCode(db, code))) return fail("bad-code");
   const response = NextResponse.redirect(play);
   await setSessionCookie(db, request, response, "player");
   return response;
