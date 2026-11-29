@@ -90,6 +90,7 @@ This document is authoritative. Do not invent features not listed here.
 ## AI generation (dev machine only)
 - Runs `claude -p --output-format json` via `src/lib/generation.ts`; guarded by `NODE_ENV === "development"` — the deployed Worker cannot spawn processes
 - Full-quiz jobs are fire-and-forget promises tracked in GenerationJob; single-clue regeneration is synchronous
+- A dev-server restart kills in-flight jobs. `reapOrphanedGenerations` (run by the studio pages and the job poll) fails any RUNNING job this process isn't running (30s grace for jobs still starting) and returns its quiz to DRAFT so Retry works. Deleting a quiz kills its `claude` process first
 - Publishing from the dev machine exports the quiz as SQL and pushes it to remote D1 with `npx wrangler d1 execute jeopardy-db --remote`. The export UPSERTs the Quiz row and replaces its categories (clues cascade) — never `DELETE FROM Quiz`: GameRun references played quizzes without a cascade, so a delete fails the push. The local status flips to PUBLISHED only after the push succeeds. Publishing overwrites the remote `rules` with the studio's (including a Daily Double toggle the host changed in prod)
 
 ## Development Commands

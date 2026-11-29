@@ -19,10 +19,55 @@ function assertGenerationAvailable(): void {
   }
 }
 
-// Running full-quiz CLI processes by quizId, so deleting a quiz can kill its job.
-// Kept on globalThis so dev-server module reloads share one registry.
-const g = globalThis as { __jqGenChildren?: Map<string, { kill: () => boolean }> };
+// Running full-quiz CLI processes by quizId, so deleting a quiz can kill its job,
+// and the ids of jobs this server process is running, so a RUNNING row nobody
+// runs (the dev server restarted mid-job) can be detected. Kept on globalThis so
+// dev-server module reloads share one registry.
+const g = globalThis as { __jqGenChildren?: Map<string, { kill: () => boolean }>; __jqGenJobs?: Set<number> };
 const runningChildren = (g.__jqGenChildren ??= new Map());
+const runningJobs = (g.__jqGenJobs ??= new Set());
+
+/** A RUNNING job younger than this is never reaped: it may still be starting up. */
+const ORPHAN_GRACE_MS = 30_000;
+
+/**
+ * Fails full-generation jobs that say RUNNING but that no promise in this
+ * process is running — their CLI died with a dev-server restart — and puts their
+ * quizzes back to DRAFT so the studio offers Retry. Also releases a quiz left
+ * GENERATING with no running job at all. Dev only; returns how many it reaped.
+ */
+export async function reapOrphanedGenerations(db: D1Database, quizId?: string): Promise<number> {
+  if (!generationAvailable()) return 0;
+  const cutoff = Date.now() - ORPHAN_GRACE_MS;
+  const jobs = await db
+    .prepare(
+      `SELECT j.id, j.quizId FROM GenerationJob j JOIN Quiz q ON q.id = j.quizId
+       WHERE j.scope = 'FULL' AND j.status = 'RUNNING' AND q.status = 'GENERATING' AND j.createdAt < ?1
+         AND (?2 IS NULL OR j.quizId = ?2)`
+    )
+    .bind(cutoff, quizId ?? null)
+    .all<{ id: number; quizId: string }>();
+  const orphans = jobs.results.filter((j) => !runningJobs.has(j.id));
+  const now = Date.now();
+  const message = "Interrupted: the dev server stopped while Claude was writing this quiz. Retry to start again.";
+  const statements = orphans.flatMap((j) => [
+    db
+      .prepare("UPDATE GenerationJob SET status = 'ERROR', error = ?, finishedAt = ? WHERE id = ? AND status = 'RUNNING'")
+      .bind(message, now, j.id),
+    db.prepare("UPDATE Quiz SET status = 'DRAFT', updatedAt = ? WHERE id = ? AND status = 'GENERATING'").bind(now, j.quizId),
+  ]);
+  statements.push(
+    db
+      .prepare(
+        `UPDATE Quiz SET status = 'DRAFT', updatedAt = ?1
+         WHERE status = 'GENERATING' AND updatedAt < ?2 AND (?3 IS NULL OR id = ?3)
+           AND NOT EXISTS (SELECT 1 FROM GenerationJob j WHERE j.quizId = Quiz.id AND j.status = 'RUNNING')`
+      )
+      .bind(now, cutoff, quizId ?? null)
+  );
+  const results = await db.batch(statements);
+  return orphans.length + (results[results.length - 1].meta.changes ?? 0);
+}
 
 /** Kills the quiz's in-flight full-generation CLI process, if any. */
 export function cancelGeneration(quizId: string): boolean {
@@ -266,6 +311,9 @@ export function themeFromGenerated(g: GeneratedQuiz, colors: UiTheme): QuizTheme
  * polled via the GenerationJob row.
  */
 export async function runFullGeneration(db: D1Database, jobId: number, quizId: string, userPrompt: string): Promise<void> {
+  // Registered before the first await, so it's in place by the time the caller's
+  // `void runFullGeneration(...)` returns.
+  runningJobs.add(jobId);
   try {
     const raw = await runClaude(fullQuizPrompt(userPrompt), 15 * 60 * 1000, quizId);
     const generated = extractJson<GeneratedQuiz>(raw);
@@ -286,6 +334,8 @@ export async function runFullGeneration(db: D1Database, jobId: number, quizId: s
       db.prepare("UPDATE GenerationJob SET status = 'ERROR', error = ?, finishedAt = ? WHERE id = ?").bind(message.slice(0, 4000), Date.now(), jobId),
       db.prepare("UPDATE Quiz SET status = 'DRAFT', updatedAt = ? WHERE id = ? AND status = 'GENERATING'").bind(Date.now(), quizId),
     ]);
+  } finally {
+    runningJobs.delete(jobId);
   }
 }
 
