@@ -29,6 +29,7 @@ async function wrap<T extends object>(fn: (db: D1Database) => Promise<T | void>)
 async function requireSelf(db: D1Database, runId: unknown, playerId: unknown): Promise<void> {
   const self = await resolvePlayer(db, (await cookies()).get(PLAYER_COOKIE)?.value);
   if (!self) throw new GameError("This phone isn't in the game yet — enter your name to join");
+  if (self.replaced) throw new GameError("You're now playing on another phone — enter your name to play here instead");
   if (self.playerId !== playerId || self.runId !== runId) {
     throw new GameError("This phone is playing as someone else — reload to continue as yourself");
   }
@@ -37,9 +38,10 @@ async function requireSelf(db: D1Database, runId: unknown, playerId: unknown): P
 /** Joins the currently followed run (rejoins by name within the same run) and remembers who this browser is. */
 export async function joinRun(name: string): Promise<ActionResult<{ playerId: number; runId: number }>> {
   return wrap(async (db) => {
-    const joined = await game.joinRun(db, name);
-    await setPlayerCookie(db, joined.runId, joined.playerId);
-    return joined;
+    const { playerId, runId, deviceNonce } = await game.joinRun(db, name);
+    // The nonce lives only in the httpOnly cookie — never in the response body.
+    await setPlayerCookie(db, runId, playerId, deviceNonce);
+    return { playerId, runId };
   });
 }
 

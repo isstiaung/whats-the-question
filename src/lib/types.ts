@@ -177,6 +177,8 @@ export type PlayPayload = {
   playerNotFound: boolean;
   /** A different, joinable run is now the followed run. */
   newRunAvailable: boolean;
+  /** This phone's name has since joined on another phone, which now holds the player. */
+  playingElsewhere: boolean;
 };
 
 export type ActionResult<T extends object = Record<never, never>> =

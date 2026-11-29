@@ -33,8 +33,9 @@ async function actionIsHttps(): Promise<boolean> {
 }
 
 /** From a server action: records which player this browser now is (see PLAYER_COOKIE). */
-export async function setPlayerCookie(db: D1Database, runId: number, playerId: number): Promise<void> {
-  (await cookies()).set(PLAYER_COOKIE, await issuePlayerToken(await getSigningKey(db, Date.now(), true), runId, playerId), {
+export async function setPlayerCookie(db: D1Database, runId: number, playerId: number, deviceNonce: string): Promise<void> {
+  const token = await issuePlayerToken(await getSigningKey(db, Date.now(), true), runId, playerId, deviceNonce);
+  (await cookies()).set(PLAYER_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
     secure: await actionIsHttps(),
