@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import type { CSSProperties } from "react";
 import { archiveQuiz, deleteQuiz, publishQuiz, regenerateQuiz, updateQuizMeta } from "@/app/studio/actions";
+import { canQuiz } from "@/lib/machines";
 import type { StudioCategory, StudioClue, StudioQuiz } from "@/lib/studio";
 import { BoardGrid } from "./BoardGrid";
 import { ClueDrawer } from "./ClueDrawer";
@@ -337,7 +338,7 @@ function Editor({ quiz, canGenerate }: { quiz: StudioQuiz; canGenerate: boolean 
           >
             {busy === "publish" ? "Publishing…" : quiz.status === "PUBLISHED" ? "Republish" : "Publish"}
           </button>
-          {canGenerate && quiz.genPrompt && (
+          {canGenerate && quiz.genPrompt && canQuiz("regenerate", quiz.status) && (
             <ConfirmButton
               label="Regenerate ALL with AI"
               confirmLabel="Replace every clue?"
@@ -348,7 +349,7 @@ function Editor({ quiz, canGenerate }: { quiz: StudioQuiz; canGenerate: boolean 
               onConfirm={handleRegenerateAll}
             />
           )}
-          {quiz.status !== "ARCHIVED" && (
+          {canQuiz("archive", quiz.status) && (
             <ConfirmButton
               label="Archive"
               confirmLabel="Archive this quiz?"

@@ -2,6 +2,7 @@
 
 import type { HostSubmission, JudgeVerdict } from "@/lib/types";
 import { finalizeClue, judgeRemaining, judgeSubmission } from "@/app/host/actions";
+import { answerState } from "@/lib/machines";
 import { AnswerBox, Chip, ClueMeta, ErrorText, fmtTime, useHostAction, type HostClue } from "./shared";
 
 type JudgingPhaseViewProps = {
@@ -47,9 +48,10 @@ export function JudgingPhaseView({ runId, activeClue, submissions }: JudgingPhas
   const bulk = useHostAction();
   const isWagerClue = activeClue.isDailyDouble || activeClue.isFinal;
   // Player-SKIPPED rows carry no stake and are not judgeable; ANSWERED and
-  // NO_ANSWER rows (a wager with no answer) must all get a verdict first.
-  const judgeable = submissions.filter((s) => s.status !== "SKIPPED");
-  const remaining = judgeable.filter((s) => s.verdict === null).length;
+  // NO_ANSWER rows (a wager with no answer) must all get a verdict first —
+  // finalizeClue refuses otherwise.
+  const judgeable = submissions.filter((s) => answerState(s) !== "SKIPPED");
+  const remaining = judgeable.filter((s) => answerState(s) === "UNJUDGED").length;
   const allJudged = remaining === 0;
 
   return (

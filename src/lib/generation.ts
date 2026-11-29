@@ -7,6 +7,7 @@
 import { GameError } from "./db";
 import type { UiTheme } from "./settings";
 import { getSettings } from "./settings-store";
+import { quizTransition } from "./quiz-lifecycle";
 import { ROUND_VALUES, type QuizTheme } from "./types";
 
 export function generationAvailable(): boolean {
@@ -334,8 +335,9 @@ export async function runFullGeneration(db: D1Database, jobId: number, quizId: s
       ...quizContentStatements(db, quizId, generated),
       db
         // Rules were set from the Settings defaults when the quiz was created; leave them.
-        .prepare("UPDATE Quiz SET title = ?, description = ?, theme = ?, status = 'DRAFT', updatedAt = ? WHERE id = ?")
-        .bind(theme.title, theme.tagline, JSON.stringify(theme), Date.now(), quizId),
+        .prepare("UPDATE Quiz SET title = ?, description = ?, theme = ? WHERE id = ?")
+        .bind(theme.title, theme.tagline, JSON.stringify(theme), quizId),
+      quizTransition(db, quizId, "generationEnded"),
     ]);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

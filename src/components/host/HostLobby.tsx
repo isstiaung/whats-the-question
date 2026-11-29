@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { isPlayable } from "@/lib/machines";
 import type { HostLobby as HostLobbyData, PastRun, QuizListItem } from "@/lib/types";
 import { resumeRun, startRun } from "@/app/host/actions";
 import { Chip, ErrorText, fmtDate, fmtMoney, MEDALS, useHostAction } from "./shared";
@@ -128,7 +129,7 @@ function LobbyNav() {
 
 function QuizCard({ quiz, label }: { quiz: QuizListItem; label: string }) {
   const start = useHostAction();
-  const playable = quiz.status === "PUBLISHED";
+  const playable = isPlayable(quiz.status);
 
   return (
     <div
