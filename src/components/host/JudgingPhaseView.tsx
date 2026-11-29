@@ -80,7 +80,7 @@ export function JudgingPhaseView({ runId, activeClue, submissions }: JudgingPhas
         {remaining > 0 && judgeable.length > 1 && (
           <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3">
             <span className="text-sm text-slate-300">
-              Mark the {remaining === judgeable.length ? "all" : `other ${remaining}`} as
+              {remaining === judgeable.length ? "Mark all as" : `Mark the other ${remaining} as`}
             </span>
             <button
               type="button"

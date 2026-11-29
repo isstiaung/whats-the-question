@@ -321,18 +321,35 @@ export async function runFullGeneration(db: D1Database, jobId: number, quizId: s
     const { theme: colors } = await getSettings(db);
     const theme = themeFromGenerated(generated, colors);
     await db.batch([
+      // Guard: only a job that is still RUNNING may write. One that was reaped
+      // or superseded turns into the invalid status 'STALE', the CHECK
+      // constraint fails, and the whole batch (content included) rolls back —
+      // so a late result can never overwrite a newer job's quiz or the host's edits.
+      db
+        .prepare(
+          `UPDATE GenerationJob SET status = CASE status WHEN 'RUNNING' THEN 'DONE' ELSE 'STALE' END,
+             rawOutput = ?, finishedAt = ? WHERE id = ?`
+        )
+        .bind(raw, Date.now(), jobId),
       ...quizContentStatements(db, quizId, generated),
       db
         // Rules were set from the Settings defaults when the quiz was created; leave them.
         .prepare("UPDATE Quiz SET title = ?, description = ?, theme = ?, status = 'DRAFT', updatedAt = ? WHERE id = ?")
         .bind(theme.title, theme.tagline, JSON.stringify(theme), Date.now(), quizId),
-      db.prepare("UPDATE GenerationJob SET status = 'DONE', rawOutput = ?, finishedAt = ? WHERE id = ?").bind(raw, Date.now(), jobId),
     ]);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     await db.batch([
-      db.prepare("UPDATE GenerationJob SET status = 'ERROR', error = ?, finishedAt = ? WHERE id = ?").bind(message.slice(0, 4000), Date.now(), jobId),
-      db.prepare("UPDATE Quiz SET status = 'DRAFT', updatedAt = ? WHERE id = ? AND status = 'GENERATING'").bind(Date.now(), quizId),
+      db
+        .prepare("UPDATE GenerationJob SET status = 'ERROR', error = ?, finishedAt = ? WHERE id = ? AND status = 'RUNNING'")
+        .bind(message.slice(0, 4000), Date.now(), jobId),
+      // Release the quiz only if no other job (e.g. a Retry) is running for it.
+      db
+        .prepare(
+          `UPDATE Quiz SET status = 'DRAFT', updatedAt = ?1 WHERE id = ?2 AND status = 'GENERATING'
+             AND NOT EXISTS (SELECT 1 FROM GenerationJob j WHERE j.quizId = ?2 AND j.status = 'RUNNING')`
+        )
+        .bind(Date.now(), quizId),
     ]);
   } finally {
     runningJobs.delete(jobId);
