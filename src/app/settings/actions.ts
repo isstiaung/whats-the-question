@@ -2,13 +2,13 @@
 
 import { revalidatePath } from "next/cache";
 import { cookies, headers } from "next/headers";
-import { AUTH_COOKIE, AUTH_MAX_AGE, issueToken } from "@/lib/auth";
+import { AUTH_COOKIE, AUTH_MAX_AGE, PLAYER_COOKIE, issueToken } from "@/lib/auth";
 import {
   addHost as insertHost,
   createPairCode as newPairCode,
   listHosts,
   removeHost as deleteHost,
-  rotateSigningKey,
+  signOutEverything,
   type HostEntry,
 } from "@/lib/auth-store";
 import { getDb, GameError } from "@/lib/db";
@@ -26,7 +26,7 @@ export async function saveSettings(input: AppSettings): Promise<ActionResult<{ s
   } catch (err) {
     if (err instanceof GameError) return { ok: false, error: err.message };
     console.error("saveSettings failed:", err);
-    return { ok: false, error: err instanceof Error ? err.message : "Unexpected error" };
+    return { ok: false, error: "Something went wrong — try again" };
   }
 }
 
@@ -40,7 +40,7 @@ async function hostAction<T extends object>(
   } catch (err) {
     if (err instanceof GameError) return { ok: false, error: err.message };
     console.error("settings action failed:", err);
-    return { ok: false, error: err instanceof Error ? err.message : "Unexpected error" };
+    return { ok: false, error: "Something went wrong — try again" };
   }
 }
 
@@ -56,7 +56,7 @@ export async function createPairCode(): Promise<ActionResult<{ code: string; exp
  */
 export async function signOutAllDevices(): Promise<ActionResult> {
   return hostAction(async (db, email) => {
-    const key = await rotateSigningKey(db);
+    const key = await signOutEverything(db);
     const h = await headers();
     // Server-action POSTs always carry Origin; x-forwarded-proto covers proxies.
     const https = (h.get("origin") ?? "").startsWith("https:") || (h.get("x-forwarded-proto") ?? "").includes("https");
@@ -74,7 +74,9 @@ export async function signOutAllDevices(): Promise<ActionResult> {
 /** Signs this browser out. */
 export async function signOut(): Promise<ActionResult> {
   try {
-    (await cookies()).delete(AUTH_COOKIE);
+    const jar = await cookies();
+    jar.delete(AUTH_COOKIE);
+    jar.delete(PLAYER_COOKIE);
     return { ok: true };
   } catch (err) {
     console.error("signOut failed:", err);

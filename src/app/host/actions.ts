@@ -15,7 +15,7 @@ async function wrap<T extends object>(fn: (db: D1Database) => Promise<T | void>)
   } catch (err) {
     if (err instanceof GameError) return { ok: false, error: err.message };
     console.error("host action failed:", err);
-    return { ok: false, error: err instanceof Error ? err.message : "Unexpected error" };
+    return { ok: false, error: "Something went wrong — try again" };
   }
 }
 

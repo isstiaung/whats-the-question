@@ -8,7 +8,12 @@ export function sameOriginPath(from: string | null | undefined): string {
   const base = "http://same.origin";
   try {
     const url = new URL(from, base);
-    return url.origin === base ? url.pathname + url.search + url.hash : "/";
+    if (url.origin !== base) return "/";
+    // Dot segments can leave a path that itself starts with `//` (`/.//evil.com`
+    // resolves to the path `//evil.com`), which a browser — or `new URL(path,
+    // request.url)` — reads as another host.
+    if (/^\/[/\\]/.test(url.pathname)) return "/";
+    return url.pathname + url.search + url.hash;
   } catch {
     return "/";
   }

@@ -103,6 +103,33 @@ export async function issueToken(signingKey: string, role: Role, email: string |
   return `${role}.${issuedAt}.${await hmac(signingKey, `${role}.${issuedAt}.`)}`;
 }
 
+/**
+ * Which player this browser is: `pl.<runId>.<playerId>.<sig>`, set by joinRun.
+ * The role cookie only says "a player"; this says WHICH one, so a phone can't
+ * read or write as someone else by changing a playerId. Separate from the role
+ * cookie because a host can play too. Signed with the same key, so "Sign out
+ * all devices" voids it; the `pl.` prefix keeps it from ever verifying as a role.
+ */
+export const PLAYER_COOKIE = "jq_player";
+
+export async function issuePlayerToken(signingKey: string, runId: number, playerId: number): Promise<string> {
+  return `pl.${runId}.${playerId}.${await hmac(signingKey, `pl.${runId}.${playerId}`)}`;
+}
+
+export async function verifyPlayerToken(
+  signingKey: string,
+  token: string | undefined
+): Promise<{ runId: number; playerId: number } | null> {
+  if (!token) return null;
+  const parts = token.split(".");
+  if (parts.length !== 4 || parts[0] !== "pl" || !/^\d{1,15}$/.test(parts[1]) || !/^\d{1,15}$/.test(parts[2])) return null;
+  const runId = Number(parts[1]);
+  const playerId = Number(parts[2]);
+  if (!Number.isSafeInteger(runId) || !Number.isSafeInteger(playerId) || runId <= 0 || playerId <= 0) return null;
+  const expected = await hmac(signingKey, `pl.${runId}.${playerId}`);
+  return safeEqual(parts[3], expected) ? { runId, playerId } : null;
+}
+
 /** Constant-time string comparison (lengths are not secret here). */
 export function safeEqual(a: string, b: string): boolean {
   if (a.length !== b.length) return false;

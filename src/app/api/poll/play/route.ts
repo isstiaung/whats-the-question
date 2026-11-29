@@ -1,13 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
+import { PLAYER_COOKIE } from "@/lib/auth";
+import { resolvePlayer } from "@/lib/auth-store";
 import { getDb } from "@/lib/db";
 import { pollPlay } from "@/lib/queries";
 
 export const dynamic = "force-dynamic";
 
+/**
+ * The phone's single poll. WHICH player comes from the signed jq_player cookie
+ * set at join — never from the query string, so no phone can read another
+ * player's answer or wager.
+ */
 export async function GET(request: NextRequest) {
-  const raw = request.nextUrl.searchParams.get("playerId");
-  const playerId = raw ? Number.parseInt(raw, 10) : null;
   const db = await getDb();
-  const payload = await pollPlay(db, Number.isNaN(playerId) ? null : playerId);
+  const self = await resolvePlayer(db, request.cookies.get(PLAYER_COOKIE)?.value);
+  const payload = await pollPlay(db, self?.playerId ?? null);
   return NextResponse.json(payload);
 }

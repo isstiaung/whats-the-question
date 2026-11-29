@@ -14,7 +14,8 @@ import { PHASE_EDGES, PHASES, phaseRefusal, playScreen, type PhaseAction } from 
 import { moveQuiz } from "../src/lib/quiz-lifecycle";
 import { DEFAULT_SETTINGS, MUSIC_MAX_BYTES, resolveSettings } from "../src/lib/settings";
 import { deleteThemeMusic, getSettings, getThemeMusic, putThemeMusic, saveSettings } from "../src/lib/settings-store";
-import { base64urlEncodeText, issueToken, verifyToken } from "../src/lib/auth";
+import { base64urlEncodeText, issuePlayerToken, issueToken, verifyPlayerToken, verifyToken } from "../src/lib/auth";
+import { sameOriginPath } from "../src/lib/redirect";
 import * as auth from "../src/lib/auth-store";
 import { beginSignIn, checkIdTokenClaims, finishSignIn, openState } from "../src/lib/google";
 
@@ -74,6 +75,8 @@ async function main() {
   check("phone: identity not confirmed yet → LOADING", playScreen({ hydrated: true, storedPlayerId: alice.playerId, payload: null, loading: true }) === "LOADING");
   check("phone: stale identity → JOIN", (await screenOf(999999)) === "JOIN");
   check("phone: BOARD → WAITING", (await screenOf(alice.playerId)) === "WAITING");
+  check("TV can't see where unplayed wager clues are", (await pollBoard(db)).categories.flatMap((c) => c.clues).every((c) => !c.isDailyDouble));
+  check("host still sees them", (await pollHost(db)).categories.flatMap((c) => c.clues).some((c) => c.isDailyDouble));
 
   const stalePoll = await pollPlay(db, 999999);
   check("pollPlay flags unknown player", stalePoll.playerNotFound === true);
@@ -624,6 +627,22 @@ async function main() {
   check("sign-out-all invalidates every token", newKey !== key && (await verifyToken(newKey, playerToken)) === null);
   check("old cookie fails through resolveRole too", (await auth.resolveRole(db, playerToken)) === null && (await auth.resolveRole(db, hostToken)) === null);
 
+  // ---------- auth: which player a browser is ----------
+  const meToken = await issuePlayerToken(newKey, 12, 34);
+  check("player cookie names its run and player", JSON.stringify(await verifyPlayerToken(newKey, meToken)) === '{"runId":12,"playerId":34}');
+  const [, , , meSig] = meToken.split(".");
+  check("swapping the playerId in a player cookie is rejected", (await verifyPlayerToken(newKey, `pl.12.35.${meSig}`)) === null);
+  check("non-canonical numbers rejected", (await verifyPlayerToken(newKey, `pl.12.3.4e1.${meSig}`)) === null && (await verifyPlayerToken(newKey, `pl.1.2e1.${meSig}`)) === null);
+  check("a role cookie is never a player cookie", (await verifyPlayerToken(newKey, await issueToken(newKey, "player"))) === null);
+  check("a player cookie is never a role cookie", (await verifyToken(newKey, meToken)) === null);
+  check("resolvePlayer accepts the current key", (await auth.resolvePlayer(db, meToken))?.playerId === 34);
+  check("resolvePlayer rejects an old key's cookie", (await auth.resolvePlayer(db, await issuePlayerToken(key, 12, 34))) === null);
+
+  // ---------- auth: post-sign-in redirects stay on this site ----------
+  const offsite = ["//evil.example", "/\\evil.example", "/.//evil.example/x", "/%2e//evil.example", "/x/..//evil.example", "/./\\evil.example", "https://evil.example/", "javascript:alert(1)"];
+  check("off-site redirect targets fall back to /", offsite.every((f) => sameOriginPath(f) === "/"), offsite.map((f) => [f, sameOriginPath(f)]));
+  check("on-site targets survive", sameOriginPath("/host?x=1#y") === "/host?x=1#y" && sameOriginPath("/studio/a-b") === "/studio/a-b");
+
   // ---------- auth: Google sign-in ----------
   const clientId = "client-123.apps.googleusercontent.com";
   const start = await beginSignIn(newKey, clientId, "https://quiz.example", "/host");
@@ -694,6 +713,14 @@ async function main() {
   check("pairing code is single-use", (await auth.authenticate(db, pairing.code)) === null);
   const stale = await auth.createPairCode(db, Date.now() - auth.PAIR_CODE_TTL_MS - 1000);
   check("expired pairing code rejected", (await auth.authenticate(db, stale.code)) === null);
+
+  const liveJoin = await auth.rotateJoinCode(db);
+  const livePair = await auth.createPairCode(db);
+  const keyBeforeSignOut = await auth.getSigningKey(db, Date.now(), true);
+  const signedOutKey = await auth.signOutEverything(db);
+  check("sign out everything: new key", signedOutKey !== keyBeforeSignOut && (await auth.getSigningKey(db, Date.now(), true)) === signedOutKey);
+  check("sign out everything: the old join link stops working", (await auth.authenticate(db, liveJoin)) === null && (await auth.getJoinCode(db)) !== liveJoin);
+  check("sign out everything: an unused pairing code stops working", (await auth.authenticate(db, livePair.code)) === null);
 
   // ---------- auth: rate limiting ----------
   const ip = "203.0.113.7";
