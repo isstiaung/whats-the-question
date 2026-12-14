@@ -22,8 +22,11 @@ Two rounds of 6 categories × 5 clues (round 2 is worth double), then a final
 round.
 
 - **Everyone answers every clue** on their phone. The host judges each answer,
-  so "Hogwarts School" can count for "Hogwarts", and several players can win
-  the same clue.
+  so "Hogwarts School" can count for "Hogwarts".
+- **One winner per clue:** the first answer the host marks Correct takes the
+  points; a later right answer scores $0 ("Right, but Maya was faster"). Turn
+  **One winner per clue** off (host controls, Studio or Settings) to let every
+  right answer score. The final round always pays everyone who's right.
 - **Hidden wager clues** (three per quiz) and the **final round** are
   wager-only. Everyone bets first, then sees the question. Right adds the bet,
   wrong subtracts it.

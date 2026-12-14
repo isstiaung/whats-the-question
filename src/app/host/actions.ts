@@ -80,6 +80,10 @@ export async function setWagerClues(quizId: string, enabled: boolean): Promise<A
   return wrap((db) => game.setWagerClues(db, quizId, enabled));
 }
 
+export async function setFirstCorrectWins(quizId: string, enabled: boolean): Promise<ActionResult> {
+  return wrap((db) => game.setFirstCorrectWins(db, quizId, enabled));
+}
+
 /** New phone join code (the TV's QR updates on its next poll). Phones already in stay signed in. */
 export async function newJoinCode(): Promise<ActionResult<{ joinCode: string }>> {
   return wrap(async (db) => ({ joinCode: await rotateJoinCode(db) }));
