@@ -97,7 +97,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   terms: { round1: "Round One", round2: "Round Two", finalRound: "Final Round", wagerClue: "Double Down" },
   theme: THEME_PRESETS[0].theme,
   overrideQuizColors: false,
-  defaultRules: { dailyDoubles: true },
+  defaultRules: { dailyDoubles: true, firstCorrectWins: true },
   music: { enabled: true, volume: 0.5 },
 };
 
@@ -148,6 +148,7 @@ export function resolveSettings(raw: string | null | undefined): AppSettings {
     overrideQuizColors: bool(parsed.overrideQuizColors, d.overrideQuizColors),
     defaultRules: {
       dailyDoubles: bool(rules.dailyDoubles, d.defaultRules.dailyDoubles),
+      firstCorrectWins: bool(rules.firstCorrectWins, d.defaultRules.firstCorrectWins),
     },
     music: { enabled: bool(music.enabled, d.music.enabled), volume },
   };

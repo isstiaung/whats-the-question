@@ -9,6 +9,8 @@ type JudgingPhaseViewProps = {
   runId: number;
   activeClue: HostClue;
   submissions: HostSubmission[];
+  /** One winner per clue: a Correct answer after an earlier Correct one scores 0. */
+  oneWinner: boolean;
 };
 
 const money = (n: number) => `$${n.toLocaleString()}`;
@@ -43,7 +45,7 @@ const VERDICTS: { verdict: JudgeVerdict; label: string; idle: string; active: st
   },
 ];
 
-export function JudgingPhaseView({ runId, activeClue, submissions }: JudgingPhaseViewProps) {
+export function JudgingPhaseView({ runId, activeClue, submissions, oneWinner }: JudgingPhaseViewProps) {
   const finalize = useHostAction();
   const bulk = useHostAction();
   const isWagerClue = activeClue.isDailyDouble || activeClue.isFinal;
@@ -73,8 +75,16 @@ export function JudgingPhaseView({ runId, activeClue, submissions }: JudgingPhas
           </p>
         ) : (
           <div className="space-y-3">
-            {submissions.map((s) => (
-              <JudgeRow key={s.id} runId={runId} submission={s} isWagerClue={isWagerClue} clueValue={activeClue.value} />
+            {submissions.map((s, i) => (
+              <JudgeRow
+                key={s.id}
+                runId={runId}
+                submission={s}
+                isWagerClue={isWagerClue}
+                clueValue={activeClue.value}
+                // Submissions arrive in submission order: an earlier Correct answer means this one would score 0.
+                fasterCorrect={oneWinner ? (submissions.slice(0, i).find((e) => e.verdict === "CORRECT")?.playerName ?? null) : null}
+              />
             ))}
           </div>
         )}
@@ -135,9 +145,11 @@ type JudgeRowProps = {
   submission: HostSubmission;
   isWagerClue: boolean;
   clueValue: number | null;
+  /** Under the one-winner rule: who already has an earlier Correct answer (this one would score 0). */
+  fasterCorrect: string | null;
 };
 
-function JudgeRow({ runId, submission: s, isWagerClue, clueValue }: JudgeRowProps) {
+function JudgeRow({ runId, submission: s, isWagerClue, clueValue, fasterCorrect }: JudgeRowProps) {
   const judge = useHostAction();
   const playerSkipped = s.status === "SKIPPED";
   // Wager clues stake the wager (missing wager = 0); regular clues the value.
@@ -179,7 +191,10 @@ function JudgeRow({ runId, submission: s, isWagerClue, clueValue }: JudgeRowProp
                     active ? v.active : v.idle
                   }`}
                 >
-                  {v.label} <span className="font-normal opacity-80">{fmtSigned(deltaFor(v.verdict, stake))}</span>
+                  {v.label}{" "}
+                  <span className="font-normal opacity-80">
+                    {fmtSigned(v.verdict === "CORRECT" && fasterCorrect ? 0 : deltaFor(v.verdict, stake))}
+                  </span>
                 </button>
               );
             })
@@ -188,6 +203,9 @@ function JudgeRow({ runId, submission: s, isWagerClue, clueValue }: JudgeRowProp
       </div>
 
       {s.status === "ANSWERED" && <p className="mt-2 text-lg text-white">&ldquo;{s.answerText}&rdquo;</p>}
+      {s.verdict === "CORRECT" && fasterCorrect && (
+        <p className="mt-1 text-sm text-amber-300">Right, but {fasterCorrect} was faster · $0</p>
+      )}
       {s.status === "NO_ANSWER" && (
         <p className="mt-2">
           <Chip tone="amber">No answer{s.wager != null ? ` (wagered ${money(s.wager)})` : ""}</Chip>

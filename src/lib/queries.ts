@@ -2,6 +2,7 @@
 // calls exactly ONE of these, keeping request counts and CPU inside Workers
 // free-tier limits. All reads for a payload go out in a single D1 batch.
 import { resolveRules, resolveTheme } from "./theme";
+import { beatenBy, oneWinner } from "./scoring";
 import { getFollowedRunId, type RunRow } from "./game";
 import type {
   ActiveCluePublic,
@@ -179,7 +180,10 @@ async function buildShared(db: D1Database) {
   const categories = boardRound ? groupCategories(cellsRes.results as Parameters<typeof groupCategories>[0], rules) : [];
   const players = playersRes.results as PlayerPublic[];
   const clueRow = (clueRes.results[0] as ClueJoinRow | undefined) ?? null;
-  const submissions = subsRes.results as HostSubmission[];
+  // Who a faster Correct answer beat (one-winner rule) — the same order finalizeClue scores by.
+  const rawSubs = subsRes.results as Omit<HostSubmission, "beatenBy">[];
+  const beaten = beatenBy(rawSubs, !!clueRow && oneWinner(rules, clueRow.round === "FINAL_JEOPARDY"));
+  const submissions: HostSubmission[] = rawSubs.map((s) => ({ ...s, beatenBy: beaten.get(s.id) ?? null }));
   const wagerCount = (wagerCountRes.results[0] as { n: number } | undefined)?.n ?? 0;
   // Joining only makes sense while the game is live.
   const joinRow = authRes.results[0] as { joinCode: string | null; joinOverlay: number } | undefined;
@@ -198,6 +202,7 @@ function resultsFromSubmissions(submissions: HostSubmission[]): ResultRow[] {
     verdict: s.verdict,
     scoreDelta: s.scoreDelta,
     wager: s.wager,
+    beatenBy: s.beatenBy,
   }));
 }
 
@@ -364,14 +369,15 @@ export async function pollPlay(
   };
 
   if (player) {
-    type SubRow = { status: HostSubmission["status"]; answerText: string | null; verdict: JudgeVerdict | null; scoreDelta: number | null };
+    type SubRow = { id: number; status: HostSubmission["status"]; answerText: string | null; verdict: JudgeVerdict | null; scoreDelta: number | null };
     let clueRow: ClueJoinRow | null = null;
     let wager: number | null = null;
     let maxWager: number | null = null;
     let subRow: SubRow | null = null;
+    let beatenByName: string | null = null;
 
     if (run.activeClueId) {
-      const [clueRes, subRes, wagerRes] = await db.batch([
+      const [clueRes, subRes, wagerRes, judgedRes] = await db.batch([
         db
           .prepare(
             `SELECT cl.id, cl.categoryId, cl.question, cl.answer, cl.value, cl.isDailyDouble,
@@ -380,13 +386,25 @@ export async function pollPlay(
           )
           .bind(run.activeClueId),
         db
-          .prepare("SELECT status, answerText, verdict, scoreDelta FROM Submission WHERE runId = ? AND clueId = ? AND playerId = ?")
+          .prepare("SELECT id, status, answerText, verdict, scoreDelta FROM Submission WHERE runId = ? AND clueId = ? AND playerId = ?")
           .bind(run.id, run.activeClueId, player.id),
         db.prepare("SELECT amount FROM Wager WHERE runId = ? AND clueId = ? AND playerId = ?").bind(run.id, run.activeClueId, player.id),
+        // Correct answers on this clue (names only), to say who was faster — read only in RESULT.
+        db
+          .prepare(
+            `SELECT s.id, s.verdict, s.submittedAt, p.name AS playerName FROM Submission s JOIN Player p ON p.id = s.playerId
+             WHERE s.runId = ?1 AND s.clueId = ?2 AND s.verdict = 'CORRECT' AND s.status != 'SKIPPED' AND ?3 = 'RESULT'`
+          )
+          .bind(run.id, run.activeClueId, run.phase),
       ]);
       clueRow = (clueRes.results[0] as ClueJoinRow | undefined) ?? null;
       subRow = (subRes.results[0] as SubRow | undefined) ?? null;
       wager = (wagerRes.results[0] as { amount: number } | undefined)?.amount ?? null;
+      if (clueRow && subRow && run.phase === "RESULT") {
+        const judged = judgedRes.results as { id: number; verdict: string; submittedAt: number; playerName: string }[];
+        beatenByName =
+          beatenBy(judged, oneWinner(resolveRules(quiz.rules), clueRow.round === "FINAL_JEOPARDY")).get(subRow.id) ?? null;
+      }
 
       if (clueRow && run.phase === "WAGERING") {
         if (clueRow.round === "FINAL_JEOPARDY") {
@@ -414,6 +432,7 @@ export async function pollPlay(
             // The host may still change it during JUDGING: phones learn it with the result.
             verdict: run.phase === "RESULT" ? subRow.verdict : null,
             scoreDelta: subRow.scoreDelta,
+            beatenBy: beatenByName,
           }
         : null,
       wager,

@@ -2,7 +2,7 @@
 // so it never touches the dev database under .wrangler/state.
 // Run: npm test   (rebuilds .wrangler/e2e from migrations + seeds, then runs this)
 // Exercises: run lifecycle, everyone-answers scoring, daily-double wagers,
-// no-answer wagerers, penalize rules, race guards, batch atomicity, final
+// no-answer wagerers, one winner per clue, race guards, batch atomicity, final
 // jeopardy, redaction.
 import { getPlatformProxy } from "wrangler";
 import * as game from "../src/lib/game";
@@ -657,6 +657,131 @@ async function main() {
   await game.endGame(db, deviceRun);
   await game.exitToLobby(db);
 
+  // ---------- one winner per clue (rules.firstCorrectWins, on by default) ----------
+  const winRun = await game.startRun(db, "harry-potter", "one winner");
+  const ann = await game.joinRun(db, "Ann");
+  const ben = await game.joinRun(db, "Ben");
+  const cy = await game.joinRun(db, "Cy");
+  const r1Clue = async (dd: boolean, skip = 0) =>
+    (await db
+      .prepare(
+        `SELECT cl.id, cl.value FROM Clue cl JOIN Category c ON c.id = cl.categoryId
+         WHERE c.quizId = 'harry-potter' AND c.round = 'JEOPARDY' AND cl.isDailyDouble = ?1 ORDER BY cl.id LIMIT 1 OFFSET ?2`
+      )
+      .bind(dd ? 1 : 0, skip)
+      .first<{ id: string; value: number }>())!;
+  const subOf = async (playerId: number) => (await pollHost(db)).submissions.find((s) => s.playerId === playerId)!;
+  check("harry-potter plays one winner per clue by default", resolveRules((await db.prepare("SELECT rules FROM Quiz WHERE id = 'harry-potter'").first<{ rules: string }>())!.rules).firstCorrectWins);
+
+  const w1 = await r1Clue(false, 0);
+  await game.selectClue(db, winRun, w1.id);
+  await game.submitAnswer(db, winRun, ann.playerId, w1.id, "first, wrong");
+  await game.submitAnswer(db, winRun, ben.playerId, w1.id, "second, right");
+  await game.submitAnswer(db, winRun, cy.playerId, w1.id, "third, right too");
+  // Submission times can share a millisecond; spread them so the order is the one asserted.
+  for (const [pid, at] of [[ann.playerId, 1_000], [ben.playerId, 2_000], [cy.playerId, 3_000]]) {
+    await db.prepare("UPDATE Submission SET submittedAt = ? WHERE runId = ? AND clueId = ? AND playerId = ?").bind(at, winRun, w1.id, pid).run();
+  }
+  await expectGameError("one-winner toggle refused mid-clue", () => game.setFirstCorrectWins(db, "harry-potter", false));
+  await game.lockSubmissions(db, winRun);
+  await game.judgeSubmission(db, winRun, (await subOf(ben.playerId)).id, "CORRECT");
+  await game.judgeSubmission(db, winRun, (await subOf(cy.playerId)).id, "CORRECT");
+  check("host sees the slower right answer beaten", (await subOf(cy.playerId)).beatenBy === "Ben", await subOf(cy.playerId));
+  check("…and the faster one not", (await subOf(ben.playerId)).beatenBy === null);
+  // The host changes a mark: Ann (earliest) now Correct takes the clue, then back to Incorrect.
+  await game.judgeSubmission(db, winRun, (await subOf(ann.playerId)).id, "CORRECT");
+  check("a re-mark moves the win to the earliest right answer", (await subOf(ben.playerId)).beatenBy === "Ann" && (await subOf(cy.playerId)).beatenBy === "Ann");
+  await game.judgeSubmission(db, winRun, (await subOf(ann.playerId)).id, "INCORRECT");
+  check("phones learn nothing of it during JUDGING", (await pollPlay(db, cy.playerId)).me?.submission?.beatenBy === null);
+  await game.finalizeClue(db, winRun);
+  check("earliest right answer wins the value", (await score(ben.playerId)) === w1.value, await score(ben.playerId));
+  check("a later right answer scores 0", (await score(cy.playerId)) === 0, await score(cy.playerId));
+  check("a wrong answer still loses the value", (await score(ann.playerId)) === -w1.value, await score(ann.playerId));
+  const w1Board = await pollBoard(db);
+  const cyRow = w1Board.results?.find((r) => r.playerId === cy.playerId);
+  check("TV reveal: Cy right, $0, Ben was faster", cyRow?.verdict === "CORRECT" && cyRow.scoreDelta === 0 && cyRow.beatenBy === "Ben", cyRow);
+  const cyPhone = (await pollPlay(db, cy.playerId)).me?.submission;
+  check("Cy's phone: right, but Ben was faster, $0", cyPhone?.verdict === "CORRECT" && cyPhone.beatenBy === "Ben" && cyPhone.scoreDelta === 0, cyPhone);
+  check("Ben's phone: a plain win", (await pollPlay(db, ben.playerId)).me?.submission?.beatenBy === null);
+  check("the host's reveal agrees", (await pollHost(db)).results?.find((r) => r.playerId === cy.playerId)?.beatenBy === "Ben");
+  await game.returnToBoard(db, winRun);
+
+  // A tie on the clock: the earlier row (lower id) wins, as the host's table orders them.
+  const w2 = await r1Clue(false, 1);
+  await game.selectClue(db, winRun, w2.id);
+  await game.submitAnswer(db, winRun, cy.playerId, w2.id, "tie, first row");
+  await game.submitAnswer(db, winRun, ben.playerId, w2.id, "tie, second row");
+  await db.prepare("UPDATE Submission SET submittedAt = 5000 WHERE runId = ? AND clueId = ?").bind(winRun, w2.id).run();
+  await game.lockSubmissions(db, winRun);
+  await game.judgeSubmission(db, winRun, (await subOf(ben.playerId)).id, "CORRECT");
+  await game.judgeSubmission(db, winRun, (await subOf(cy.playerId)).id, "CORRECT");
+  await game.judgeRemaining(db, winRun, "NO_SCORE");
+  await game.finalizeClue(db, winRun);
+  check("tie: the earlier row wins", (await score(cy.playerId)) === w2.value && (await score(ben.playerId)) === w1.value, [await score(cy.playerId), await score(ben.playerId)]);
+  await game.returnToBoard(db, winRun);
+
+  // A wager clue: the earliest right answer wins its wager, a later right one scores 0.
+  const wDd = await r1Clue(true);
+  await game.selectClue(db, winRun, wDd.id);
+  await game.submitWager(db, winRun, ann.playerId, wDd.id, 300);
+  await game.submitWager(db, winRun, ben.playerId, wDd.id, 500);
+  await game.revealQuestion(db, winRun);
+  await game.submitAnswer(db, winRun, ben.playerId, wDd.id, "dd first");
+  await game.submitAnswer(db, winRun, ann.playerId, wDd.id, "dd second");
+  await db.prepare("UPDATE Submission SET submittedAt = CASE playerId WHEN ? THEN 7000 ELSE 8000 END WHERE runId = ? AND clueId = ?").bind(ben.playerId, winRun, wDd.id).run();
+  await game.lockSubmissions(db, winRun);
+  const [annBefore, benBefore] = [await score(ann.playerId), await score(ben.playerId)];
+  await game.judgeSubmission(db, winRun, (await subOf(ann.playerId)).id, "CORRECT");
+  await game.judgeSubmission(db, winRun, (await subOf(ben.playerId)).id, "CORRECT");
+  await game.judgeRemaining(db, winRun, "NO_SCORE");
+  await game.finalizeClue(db, winRun);
+  check("wager clue: the first right answer wins its wager", (await score(ben.playerId)) === benBefore + 500);
+  check("wager clue: a later right answer scores 0", (await score(ann.playerId)) === annBefore);
+  await game.returnToBoard(db, winRun);
+
+  // Rule off: every right answer scores, nobody is "beaten".
+  await game.setFirstCorrectWins(db, "harry-potter", false);
+  const w3 = await r1Clue(false, 2);
+  await game.selectClue(db, winRun, w3.id);
+  await game.submitAnswer(db, winRun, ann.playerId, w3.id, "right");
+  await game.submitAnswer(db, winRun, ben.playerId, w3.id, "right too");
+  await game.lockSubmissions(db, winRun);
+  const [annB, benB] = [await score(ann.playerId), await score(ben.playerId)];
+  await game.judgeSubmission(db, winRun, (await subOf(ann.playerId)).id, "CORRECT");
+  await game.judgeSubmission(db, winRun, (await subOf(ben.playerId)).id, "CORRECT");
+  check("rule off: nobody beaten", (await pollHost(db)).submissions.every((s) => s.beatenBy === null));
+  await game.judgeRemaining(db, winRun, "NO_SCORE");
+  await game.finalizeClue(db, winRun);
+  check("rule off: every right answer scores", (await score(ann.playerId)) === annB + w3.value && (await score(ben.playerId)) === benB + w3.value);
+  await game.returnToBoard(db, winRun);
+  await game.setFirstCorrectWins(db, "harry-potter", true);
+
+  // The final round is exempt: everyone right wins their wager.
+  await game.advanceRound(db, winRun, true);
+  await game.advanceRound(db, winRun, true);
+  await game.startFinalJeopardy(db, winRun);
+  const fjId = (await game.getRun(db, winRun))!.activeClueId!;
+  await game.submitWager(db, winRun, cy.playerId, fjId, 100);
+  await game.submitWager(db, winRun, ben.playerId, fjId, 100);
+  await game.revealQuestion(db, winRun);
+  await game.submitAnswer(db, winRun, cy.playerId, fjId, "right");
+  await game.submitAnswer(db, winRun, ben.playerId, fjId, "right");
+  await game.lockSubmissions(db, winRun);
+  const [cyF, benF] = [await score(cy.playerId), await score(ben.playerId)];
+  await game.judgeSubmission(db, winRun, (await subOf(cy.playerId)).id, "CORRECT");
+  await game.judgeSubmission(db, winRun, (await subOf(ben.playerId)).id, "CORRECT");
+  await game.judgeRemaining(db, winRun, "NO_SCORE");
+  check("final round: nobody beaten", (await pollHost(db)).submissions.every((s) => s.beatenBy === null));
+  await game.finalizeClue(db, winRun);
+  check("final round: everyone right wins their wager", (await score(cy.playerId)) === cyF + 100 && (await score(ben.playerId)) === benF + 100);
+  const winAudit = await db
+    .prepare("SELECT (SELECT SUM(score) FROM Player WHERE runId = ?1) AS scores, (SELECT SUM(scoreDelta) FROM Submission WHERE runId = ?1) AS deltas")
+    .bind(winRun)
+    .first<{ scores: number; deltas: number }>();
+  check("one winner: scores equal the audit trail", winAudit?.scores === winAudit?.deltas, winAudit);
+  await game.endGame(db, winRun);
+  await game.exitToLobby(db);
+
   // ---------- auth: post-sign-in redirects stay on this site ----------
   const offsite = ["//evil.example", "/\\evil.example", "/.//evil.example/x", "/%2e//evil.example", "/x/..//evil.example", "/./\\evil.example", "https://evil.example/", "javascript:alert(1)"];
   check("off-site redirect targets fall back to /", offsite.every((f) => sameOriginPath(f) === "/"), offsite.map((f) => [f, sameOriginPath(f)]));
@@ -762,7 +887,7 @@ async function main() {
     appName: "  Smith Family Trivia  ",
     terms: { ...DEFAULT_SETTINGS.terms, wagerClue: "Daily Double" },
     theme: { ...DEFAULT_SETTINGS.theme, accent: "#22D3EE" },
-    defaultRules: { dailyDoubles: false },
+    defaultRules: { dailyDoubles: false, firstCorrectWins: false },
   };
   await saveSettings(db, custom);
   const reread = await getSettings(db);
@@ -776,8 +901,10 @@ async function main() {
   check("partial JSON keeps the rest default", resolveSettings('{"terms":{"round1":"Warm-up"}}').terms.finalRound === DEFAULT_SETTINGS.terms.finalRound);
   check(
     "stored quiz rules drop the retired penalizeIncorrect",
-    JSON.stringify(resolveRules('{"penalizeIncorrect":true,"dailyDoubles":false}')) === '{"dailyDoubles":false}'
+    JSON.stringify(resolveRules('{"penalizeIncorrect":true,"dailyDoubles":false}')) === '{"dailyDoubles":false,"firstCorrectWins":true}'
   );
+  check("one-winner rule defaults on for quizzes stored without it", resolveRules('{"dailyDoubles":true}').firstCorrectWins === true);
+  check("custom default rules persist", (await getSettings(db)).defaultRules.firstCorrectWins === false);
   check("legacy settings JSON drops penalizeIncorrect", !("penalizeIncorrect" in resolveSettings('{"defaultRules":{"penalizeIncorrect":true}}').defaultRules));
 
   const bytes = new Uint8Array(250_000).map((_, i) => i % 251);

@@ -174,6 +174,12 @@ export function SettingsForm({ initial, account }: { initial: PublicSettings; ac
             label={`${draft.terms.wagerClue} clues`}
             description="When off, they play as regular clues at face value. The host can also flip this mid-game between clues."
           />
+          <Toggle
+            checked={draft.defaultRules.firstCorrectWins}
+            onChange={(v) => update({ defaultRules: { ...draft.defaultRules, firstCorrectWins: v } })}
+            label="One winner per clue"
+            description="Only the first answer marked Correct scores; later right answers score $0. When off, every right answer scores. The final round always pays everyone who's right."
+          />
         </div>
       </Section>
 

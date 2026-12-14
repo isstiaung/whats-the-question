@@ -3,6 +3,7 @@
 import { useHostData } from "@/hooks/useHostData";
 import { useAudioPlayback } from "@/hooks/useAudioPlayback";
 import { useThemeVars } from "@/providers/SettingsProvider";
+import { oneWinner } from "@/lib/scoring";
 import {
   GameHeader,
   GameOverPanel,
@@ -98,6 +99,7 @@ export default function HostPage() {
                       activeRound={run.activeRound}
                       unplayedCount={unplayedCount}
                       dailyDoubles={rules.dailyDoubles}
+                      firstCorrectWins={rules.firstCorrectWins}
                     />
                   )}
                   {isWageringPhase && activeClue && (
@@ -118,7 +120,12 @@ export default function HostPage() {
                     />
                   )}
                   {isJudgingPhase && activeClue && (
-                    <JudgingPhaseView runId={run.id} activeClue={activeClue} submissions={submissions} />
+                    <JudgingPhaseView
+                      runId={run.id}
+                      activeClue={activeClue}
+                      submissions={submissions}
+                      oneWinner={oneWinner(rules, activeClue.isFinal)}
+                    />
                   )}
                   {isResultPhase && (
                     <ResultPhaseView

@@ -7,6 +7,7 @@
 //   - wagers live in the Wager table and are the stake for DD/Final clues
 import { GameError, isConstraintViolation, isUniqueViolation } from "./db";
 import { resolveRules } from "./theme";
+import { oneWinner } from "./scoring";
 import { newDeviceNonce } from "./auth";
 import { rotateJoinCode } from "./auth-store";
 import { getSettings } from "./settings-store";
@@ -354,6 +355,15 @@ export async function finalizeClue(db: D1Database, runId: number): Promise<void>
                  WHERE w.runId = Submission.runId AND w.clueId = Submission.clueId AND w.playerId = Submission.playerId), 0)`
     : "?3";
   const stakeBinds = wagered ? [runId, clue.id] : [runId, clue.id, clue.value ?? 0];
+  // One winner per clue: a Correct answer scores 0 when another Correct answer was
+  // submitted earlier (ties: the lower row id). Evaluated, like the stakes, on the
+  // verdicts as they stand inside the batch. The rule can't change mid-clue (setQuizRule).
+  const beaten = oneWinner(clue.rules, clue.round === "FINAL_JEOPARDY")
+    ? `EXISTS (SELECT 1 FROM Submission e
+               WHERE e.runId = Submission.runId AND e.clueId = Submission.clueId
+                 AND e.verdict = 'CORRECT' AND e.status != 'SKIPPED'
+                 AND (e.submittedAt < Submission.submittedAt OR (e.submittedAt = Submission.submittedAt AND e.id < Submission.id)))`
+    : "0";
 
   const statements = [
     // Guard: clueId is NULL (→ NOT NULL violation, whole batch rolls back) unless
@@ -375,6 +385,7 @@ export async function finalizeClue(db: D1Database, runId: number): Promise<void>
       .prepare(
         `UPDATE Submission SET scoreDelta = CASE
            WHEN status = 'SKIPPED' THEN 0
+           WHEN verdict = 'CORRECT' AND ${beaten} THEN 0
            WHEN verdict = 'CORRECT' THEN ${stake}
            WHEN verdict = 'INCORRECT' THEN -(${stake})
            ELSE 0 END
@@ -461,21 +472,19 @@ export async function advanceRound(db: D1Database, runId: number, force = false)
 }
 
 /**
- * Host toggle: when off, Daily Double clues play as regular clues (no wager,
- * face value). Refused while a clue is in flight so a clue's nature can never
- * change between selectClue and finalizeClue.
+ * Flips one of the quiz's rules (Daily Doubles on/off, one winner per clue). Refused
+ * while ANY active run of the quiz — on screen or paused in the lobby — has a clue
+ * in flight, so how a clue scores (wagered or face value, one winner or several)
+ * never changes between selectClue and finalizeClue. The check sits inside the
+ * UPDATE, so it can't race a selectClue.
  */
-/**
- * Flips the quiz's Daily Double rule. Refused while ANY active run of the quiz
- * — on screen or paused in the lobby — has a clue in flight, so a clue's nature
- * (wagered or face value) never changes between selectClue and finalizeClue.
- * The check sits inside the UPDATE, so it can't race a selectClue.
- */
-export async function setDailyDoubles(db: D1Database, quizId: string, enabled: boolean): Promise<void> {
-  if (typeof enabled !== "boolean") throw new GameError("Invalid setting");
+export async function setQuizRule(db: D1Database, quizId: string, rule: keyof QuizRules, enabled: boolean): Promise<void> {
+  if (typeof enabled !== "boolean" || (rule !== "dailyDoubles" && rule !== "firstCorrectWins")) {
+    throw new GameError("Invalid setting");
+  }
   const quiz = await db.prepare("SELECT rules FROM Quiz WHERE id = ?").bind(quizId).first<{ rules: string }>();
   if (!quiz) throw new GameError("Quiz not found");
-  const rules: QuizRules = { ...resolveRules(quiz.rules), dailyDoubles: enabled };
+  const rules: QuizRules = { ...resolveRules(quiz.rules), [rule]: enabled };
   const res = await db
     .prepare(
       `UPDATE Quiz SET rules = ?1, updatedAt = ?2 WHERE id = ?3
@@ -485,8 +494,19 @@ export async function setDailyDoubles(db: D1Database, quizId: string, enabled: b
     .run();
   if (!res.meta.changes) {
     const { terms } = await getSettings(db);
-    throw new GameError(`Finish the clue in progress (in this or a paused game) before changing the ${terms.wagerClue} rule`);
+    const name = rule === "dailyDoubles" ? `${terms.wagerClue} rule` : "one-winner rule";
+    throw new GameError(`Finish the clue in progress (in this or a paused game) before changing the ${name}`);
   }
+}
+
+/** Host toggle: when off, Daily Double clues play as regular clues (no wager, face value). */
+export async function setDailyDoubles(db: D1Database, quizId: string, enabled: boolean): Promise<void> {
+  await setQuizRule(db, quizId, "dailyDoubles", enabled);
+}
+
+/** Host toggle: one winner per clue (the first Correct answer) or every Correct answer scores. */
+export async function setFirstCorrectWins(db: D1Database, quizId: string, enabled: boolean): Promise<void> {
+  await setQuizRule(db, quizId, "firstCorrectWins", enabled);
 }
 
 /** Host toggle: full-screen join QR on the TV (shown during BOARD; cleared when a clue is picked). */

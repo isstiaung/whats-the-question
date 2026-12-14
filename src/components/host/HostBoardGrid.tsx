@@ -3,7 +3,7 @@
 import { useSettings } from "@/providers/SettingsProvider";
 import { useState } from "react";
 import type { BoardCategory, RoundKey } from "@/lib/types";
-import { advanceRound, selectClue, setDailyDoubles, startFinalJeopardy } from "@/app/host/actions";
+import { advanceRound, selectClue, setDailyDoubles, setFirstCorrectWins, startFinalJeopardy } from "@/app/host/actions";
 import { CategoryDescriptionModal } from "@/components/CategoryDescriptionModal";
 import { ConfirmButton, ErrorText, fmtMoney, useHostAction } from "./shared";
 
@@ -14,12 +14,14 @@ type HostBoardGridProps = {
   activeRound: RoundKey;
   unplayedCount: number;
   dailyDoubles: boolean;
+  firstCorrectWins: boolean;
 };
 
-export function HostBoardGrid({ runId, quizId, categories, activeRound, unplayedCount, dailyDoubles }: HostBoardGridProps) {
+export function HostBoardGrid({ runId, quizId, categories, activeRound, unplayedCount, dailyDoubles, firstCorrectWins }: HostBoardGridProps) {
   const select = useHostAction();
   const advance = useHostAction();
   const ddToggle = useHostAction();
+  const winnerToggle = useHostAction();
   const { terms } = useSettings();
   const [modalCategory, setModalCategory] = useState<{ name: string; description: string | null } | null>(null);
 
@@ -155,6 +157,25 @@ export function HostBoardGrid({ runId, quizId, categories, activeRound, unplayed
           {terms.wagerClue} clues: {dailyDoubles ? "On" : "Off"}
         </button>
         <ErrorText error={ddToggle.error} />
+
+        <button
+          type="button"
+          onClick={() => winnerToggle.exec(() => setFirstCorrectWins(quizId, !firstCorrectWins))}
+          disabled={winnerToggle.isPending}
+          title={
+            firstCorrectWins
+              ? "Only the first Correct answer scores. Turn off to let every Correct answer score"
+              : "Every Correct answer scores. Turn on so only the first Correct answer scores"
+          }
+          className={`rounded-lg border px-4 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jq-accent)] disabled:opacity-50 ${
+            firstCorrectWins
+              ? "border-[var(--jq-accent)]/40 bg-panel text-[var(--jq-accent)] hover:bg-white/5"
+              : "border-line bg-panel text-slate-400 hover:bg-white/5 hover:text-slate-200"
+          }`}
+        >
+          One winner per clue: {firstCorrectWins ? "On" : "Off"}
+        </button>
+        <ErrorText error={winnerToggle.error} />
       </div>
 
       {modalCategory && (

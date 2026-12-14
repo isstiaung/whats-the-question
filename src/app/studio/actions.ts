@@ -7,7 +7,7 @@ import { canQuiz, quizRefusal } from "@/lib/machines";
 import { pushQuizToRemote } from "@/lib/publish";
 import { moveQuiz } from "@/lib/quiz-lifecycle";
 import { requireHost } from "@/lib/server-auth";
-import { setDailyDoubles } from "@/lib/game";
+import { setQuizRule } from "@/lib/game";
 import { DEFAULT_THEME, resolveRules } from "@/lib/theme";
 import { getSettings } from "@/lib/settings-store";
 import type { ActionResult, QuizRules, QuizStatus, QuizTheme } from "@/lib/types";
@@ -161,9 +161,10 @@ export async function updateQuizMeta(
     if (!current) throw new GameError("Quiz not found");
     // Rules change only through the guarded game helper (refused mid-clue), never
     // as client-supplied JSON.
-    const dailyDoubles = fields.rules?.dailyDoubles;
-    if (typeof dailyDoubles === "boolean" && dailyDoubles !== resolveRules(current.rules).dailyDoubles) {
-      await setDailyDoubles(db, quizId, dailyDoubles);
+    const stored = resolveRules(current.rules);
+    for (const rule of ["dailyDoubles", "firstCorrectWins"] as const) {
+      const value = fields.rules?.[rule];
+      if (typeof value === "boolean" && value !== stored[rule]) await setQuizRule(db, quizId, rule, value);
     }
     await db
       .prepare("UPDATE Quiz SET title = ?, description = ?, theme = ?, updatedAt = ? WHERE id = ?")

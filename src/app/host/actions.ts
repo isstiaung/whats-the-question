@@ -80,6 +80,10 @@ export async function setDailyDoubles(quizId: string, enabled: boolean): Promise
   return wrap((db) => game.setDailyDoubles(db, quizId, enabled));
 }
 
+export async function setFirstCorrectWins(quizId: string, enabled: boolean): Promise<ActionResult> {
+  return wrap((db) => game.setFirstCorrectWins(db, quizId, enabled));
+}
+
 /** New phone join code (the TV's QR updates on its next poll). Phones already in stay signed in. */
 export async function newJoinCode(): Promise<ActionResult<{ joinCode: string }>> {
   return wrap(async (db) => ({ joinCode: await rotateJoinCode(db) }));
