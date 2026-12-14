@@ -31,6 +31,13 @@ export type QuizTheme = {
 export type QuizRules = {
   /** When false, Daily Double clues play as regular clues (no wagering, face value). */
   dailyDoubles: boolean;
+  /**
+   * One winner per clue: only the earliest-submitted answer the host marks Correct
+   * scores; a later Correct answer scores 0 ("right, but X was faster"). Incorrect
+   * still costs the stake. The final round is exempt: everyone right wins their wager.
+   * When false, every Correct answer scores (several winners per clue).
+   */
+  firstCorrectWins: boolean;
 };
 
 export type RunPublic = {
@@ -91,6 +98,8 @@ export type ResultRow = {
   verdict: JudgeVerdict | null;
   scoreDelta: number | null;
   wager: number | null;
+  /** Marked Correct, but another player's Correct answer came in first (one-winner rule): who. */
+  beatenBy: string | null;
 };
 
 export type BoardPayload = {
@@ -122,6 +131,8 @@ export type HostSubmission = {
   scoreDelta: number | null;
   submittedAt: number;
   wager: number | null;
+  /** Marked Correct, but another player's Correct answer came in first (one-winner rule): who. */
+  beatenBy: string | null;
 };
 
 export type QuizListItem = {
@@ -160,6 +171,8 @@ export type PlaySubmission = {
   answerText: string | null;
   verdict: JudgeVerdict | null;
   scoreDelta: number | null;
+  /** RESULT only, like the verdict: right, but this player was faster (one-winner rule). */
+  beatenBy: string | null;
 };
 
 export type PlayPayload = {

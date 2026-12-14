@@ -67,7 +67,8 @@ export function ResultPhaseView({ runId, activeClue, revealAnswer, results }: Re
                   ) : (
                     <span className="truncate text-sm text-slate-300">&ldquo;{r.answerText}&rdquo;</span>
                   )}
-                  {r.verdict === "CORRECT" && <Chip tone="green">Correct</Chip>}
+                  {r.verdict === "CORRECT" && !r.beatenBy && <Chip tone="green">Correct</Chip>}
+                  {r.verdict === "CORRECT" && r.beatenBy && <Chip tone="amber">Right, but {r.beatenBy} was faster</Chip>}
                   {r.verdict === "INCORRECT" && <Chip tone="red">Incorrect</Chip>}
                   {r.verdict === "NO_SCORE" && <Chip tone="slate">Skipped</Chip>}
                   {r.wager != null && <Chip tone="amber">wagered ${r.wager.toLocaleString()}</Chip>}

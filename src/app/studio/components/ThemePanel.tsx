@@ -33,6 +33,7 @@ export function ThemePanel({ quiz }: { quiz: StudioQuiz }) {
   });
   const [messages, setMessages] = useState<MsgRow[]>(seedMessages(t));
   const [dailyDoubles, setDailyDoubles] = useState(quiz.rules.dailyDoubles);
+  const [firstCorrectWins, setFirstCorrectWins] = useState(quiz.rules.firstCorrectWins);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -83,7 +84,7 @@ export function ThemePanel({ quiz }: { quiz: StudioQuiz }) {
         title: quiz.title,
         description: quiz.description,
         theme,
-        rules: { dailyDoubles },
+        rules: { dailyDoubles, firstCorrectWins },
       });
       if (res.ok) {
         setSaved(true);
@@ -209,6 +210,22 @@ export function ThemePanel({ quiz }: { quiz: StudioQuiz }) {
               <span className="block text-xs text-slate-500">
                 When off, {terms.wagerClue} clues play as regular clues — no wagering, face value. The host can also toggle
                 this from the control panel during a game.
+              </span>
+            </span>
+          </label>
+          <label className="mt-3 flex items-start gap-3 text-sm text-slate-300">
+            <input
+              type="checkbox"
+              checked={firstCorrectWins}
+              onChange={(e) => setFirstCorrectWins(e.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-[var(--jq-accent)]"
+            />
+            <span>
+              One winner per clue
+              <span className="block text-xs text-slate-500">
+                Only the first answer marked Correct scores; a later right answer scores $0. Wrong answers still lose the
+                points. When off, every right answer scores. The {terms.finalRound} always pays everyone who&apos;s right.
+                The host can also toggle this during a game.
               </span>
             </span>
           </label>

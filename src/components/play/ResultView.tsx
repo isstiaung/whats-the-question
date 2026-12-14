@@ -12,6 +12,8 @@ type ResultViewProps = {
   scoreChange: number | null;
   submittedAnswer: string | null;
   hasSkipped: boolean;
+  /** Right, but this player's Correct answer came in first (one-winner rule). */
+  beatenBy: string | null;
 };
 
 export function ResultView({
@@ -21,10 +23,13 @@ export function ResultView({
   scoreChange,
   submittedAnswer,
   hasSkipped,
+  beatenBy,
 }: ResultViewProps) {
   const result = hasSkipped
     ? { title: "Skipped", subtitle: "You sat this one out", color: "text-slate-300" }
-    : verdict === "CORRECT"
+    : verdict === "CORRECT" && beatenBy
+      ? { title: "Right!", subtitle: `But ${beatenBy} was faster`, color: "text-[var(--jq-accent)]" }
+      : verdict === "CORRECT"
       ? { title: "Got it!", subtitle: null, color: "text-[var(--jq-accent)]" }
       : verdict === "INCORRECT"
         ? { title: "Not this one", subtitle: null, color: "text-red-400" }
@@ -63,7 +68,7 @@ export function ResultView({
             <div className="pop-in mt-5">
               <p className="font-display text-4xl text-slate-400">$0</p>
               <p className="text-slate-400 mt-1">
-                {verdict === "CORRECT" ? "No points awarded" : "No points lost"}
+                {verdict === "CORRECT" ? (beatenBy ? "Only the first right answer scores" : "No points awarded") : "No points lost"}
               </p>
             </div>
           )}
