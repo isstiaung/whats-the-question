@@ -149,6 +149,7 @@ export default function PlayPage() {
           scoreChange={scoreChange}
           submittedAnswer={currentSubmission?.answerText ?? null}
           hasSkipped={hasSkipped}
+          beatenBy={currentSubmission?.beatenBy ?? null}
         />
       );
     }

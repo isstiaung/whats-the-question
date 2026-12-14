@@ -18,7 +18,7 @@ export const DEFAULT_THEME: QuizTheme = {
   ],
 };
 
-export const DEFAULT_RULES: QuizRules = { wagerClues: true };
+export const DEFAULT_RULES: QuizRules = { wagerClues: true, firstCorrectWins: true };
 
 export function resolveTheme(raw: string | null | undefined): QuizTheme {
   let parsed: Partial<QuizTheme> = {};
@@ -47,7 +47,10 @@ export function resolveRules(raw: string | null | undefined): QuizRules {
     }
   }
   // Pick known fields only: stored JSON may carry retired rules (penalizeIncorrect).
-  return { wagerClues: typeof parsed.wagerClues === "boolean" ? parsed.wagerClues : DEFAULT_RULES.wagerClues };
+  return {
+    wagerClues: typeof parsed.wagerClues === "boolean" ? parsed.wagerClues : DEFAULT_RULES.wagerClues,
+    firstCorrectWins: typeof parsed.firstCorrectWins === "boolean" ? parsed.firstCorrectWins : DEFAULT_RULES.firstCorrectWins,
+  };
 }
 
 export function gameOverMessage(theme: QuizTheme, score: number): string {

@@ -318,6 +318,7 @@ function ResultBoardView({
                 {row.verdict === "CORRECT" ? "✓" : row.verdict === "INCORRECT" ? "✗" : "—"}
               </span>
               <span className="text-xl font-semibold text-white">{row.playerName}</span>
+              {row.beatenBy && <span className="text-base text-slate-400">{row.beatenBy} was faster</span>}
               <span
                 className={`text-xl font-bold ${
                   row.scoreDelta !== null && row.scoreDelta > 0
