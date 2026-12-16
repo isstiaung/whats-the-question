@@ -49,7 +49,6 @@ if ! $build_only; then
 fi
 
 sha="$(git rev-parse --short HEAD)"
-subject="$(git log -1 --format=%s HEAD | cut -c1-90)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/wtq-deploy.XXXXXX")"
 cleanup() {
   git -C "$repo" worktree remove --force "$work" >/dev/null 2>&1 || rm -rf "$work"
@@ -89,5 +88,9 @@ if $build_only; then
   exit 0
 fi
 
-npm run deploy:worker -- --tag "$sha" --message "$sha $subject"
-echo "Deployed $sha ($subject). Cloudflare's version list shows it as tag $sha."
+# Tag only, never commit text: the OpenNext deploy runs wrangler through a
+# shell, so free text would be split into words (and could run as a command).
+# A short sha is hex only.
+case "$sha" in *[!0-9a-f]*) echo "Unexpected commit id: $sha" >&2; exit 1 ;; esac
+npm run deploy:worker -- --tag "$sha"
+echo "Deployed $sha. Cloudflare's version list shows it as tag $sha."
