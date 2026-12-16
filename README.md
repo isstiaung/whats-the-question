@@ -60,9 +60,11 @@ phones can reach.
 ## Deploy to Cloudflare (free plan)
 
 1. `npx wrangler login`
-2. `npm run deploy`. On the first deploy, Wrangler creates a D1 database named
-   `jeopardy-db` in your account and binds it. No IDs to copy: `wrangler.jsonc`
-   refers to the database by name only.
+2. Commit your changes, then `npm run deploy`. It builds the committed code in
+   a clean checkout, because the build copies `.env` values into the Worker:
+   your local `.env` never reaches production. On the first deploy, Wrangler
+   creates a D1 database named `jeopardy-db` in your account and binds it. No
+   IDs to copy: `wrangler.jsonc` refers to the database by name only.
 3. Host sign-in: set up Google sign-in (below), then
    `npx wrangler secret put ADMIN_EMAIL`, `GOOGLE_CLIENT_ID` and
    `GOOGLE_CLIENT_SECRET`. Optionally `PLAYER_PASSWORD` too; phones normally
@@ -189,7 +191,7 @@ Optional env vars: `CLAUDE_BIN` (path to the CLI) and `CLAUDE_MODEL` (e.g.
 | `npm test` | End-to-end game test against a throwaway D1 in `.wrangler/e2e` (your dev data is untouched) |
 | `npm run lint` | ESLint |
 | `npm run preview` | Full Workers runtime locally (OpenNext build) |
-| `npm run deploy` | Build and deploy to Cloudflare Workers |
+| `npm run deploy` | Build the committed code in a clean checkout and deploy it to Cloudflare Workers (`-- --build-only` to just build) |
 | `npm run db:migrate:local` / `:remote` | Apply migrations |
 | `npm run db:seed:local` / `:remote` | Load the sample quizzes (safe to re-run) |
 | `npm run db:reset:local` | Wipe the local D1 and re-seed |
@@ -220,9 +222,10 @@ also the context file for anyone working on the code with Claude Code.
 
 ## Contributing
 
-Issues and PRs are welcome. Before opening a PR, run `npx tsc --noEmit`,
-`npm run lint` and `npm test` (CI runs all three). Changes to the game flow
-should come with new checks in `scripts/e2e-game.ts`.
+Issues and PRs are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Before
+opening a PR, run `npx tsc --noEmit`, `npm run lint` and `npm test` (CI runs
+all three). Changes to the game flow should come with new checks in
+`scripts/e2e-game.ts`.
 
 ## License
 

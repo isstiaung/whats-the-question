@@ -202,13 +202,6 @@ export type ActionResult<T extends object = Record<never, never>> =
  *  a full game night comfortably inside Workers free tier's 100k req/day. */
 export const POLL_MS = 1500;
 
-export const ROUND_LABELS: Record<RoundKey, string> = {
-  JEOPARDY: "Jeopardy!",
-  DOUBLE_JEOPARDY: "Double Jeopardy!",
-  FINAL_JEOPARDY: "Final Jeopardy!",
-  GAME_OVER: "Game Over",
-};
-
 export const ROUND_VALUES: Record<"JEOPARDY" | "DOUBLE_JEOPARDY", number[]> = {
   JEOPARDY: [200, 400, 600, 800, 1000],
   DOUBLE_JEOPARDY: [400, 800, 1200, 1600, 2000],

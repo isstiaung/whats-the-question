@@ -5,7 +5,7 @@ import { EYEBROW, formatMoney, STAGE, StandByLine } from "./ui";
 type WaitingViewProps = {
   playerName: string;
   score: number;
-  /** Human round label from ROUND_LABELS. */
+  /** Human round label from roundLabel(terms, round). */
   roundLabel: string;
 };
 
