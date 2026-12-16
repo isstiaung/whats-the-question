@@ -1,0 +1,57 @@
+name: Bug report
+description: Something in the game didn't work the way it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: screen
+    attributes:
+      label: Which screen?
+      multiple: true
+      options:
+        - TV (/board)
+        - Host (/host)
+        - Phone (/play)
+        - Studio (/studio)
+        - Settings (/settings)
+        - Sign-in or joining
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What you did, step by step, and in which phase of the game (board, question, judging, result).
+      placeholder: |
+        1. Started a game with 3 players
+        2. Picked a clue and locked answers
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and browser
+      description: For each screen involved, e.g. "Pixel 8, Chrome 131" or "MacBook, Safari 18".
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where is it running?
+      options:
+        - Local dev (npm run dev)
+        - Deployed to Cloudflare
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Screenshots, console errors, server logs. Leave out join codes, passwords and email addresses.
