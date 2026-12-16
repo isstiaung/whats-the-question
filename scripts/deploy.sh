@@ -7,9 +7,14 @@
 # ship your dev settings to production. A fresh worktree has no .env, exactly
 # like a CI build, and your own .env is never read, moved or changed.
 #
-#   npm run deploy               build HEAD and deploy it
+# Deploys go out from main only, and only when it matches origin/main: with
+# no deploy branch any more, what's live must always be finished, pushed work.
+# Each Cloudflare version is tagged with the commit it was built from.
+#
+#   npm run deploy               build main and deploy it
 #   npm run deploy -- --build-only
-#                                build HEAD and check the bundle, deploy nothing
+#                                build HEAD (any branch) and check the bundle,
+#                                deploy nothing
 set -euo pipefail
 
 build_only=false
@@ -28,7 +33,23 @@ if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   exit 1
 fi
 
+if ! $build_only; then
+  branch="$(git branch --show-current)"
+  if [ "$branch" != "main" ]; then
+    echo "Refusing to deploy: you're on '${branch:-a detached HEAD}', and only main is deployed." >&2
+    echo "Run: git checkout main && git pull" >&2
+    exit 1
+  fi
+  git fetch --quiet origin main
+  if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
+    echo "Refusing to deploy: local main doesn't match origin/main." >&2
+    echo "Pull to catch up, or push your commits through a pull request first." >&2
+    exit 1
+  fi
+fi
+
 sha="$(git rev-parse --short HEAD)"
+subject="$(git log -1 --format=%s HEAD | cut -c1-90)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/wtq-deploy.XXXXXX")"
 cleanup() {
   git -C "$repo" worktree remove --force "$work" >/dev/null 2>&1 || rm -rf "$work"
@@ -68,5 +89,5 @@ if $build_only; then
   exit 0
 fi
 
-npm run deploy:worker
-echo "Deployed $sha."
+npm run deploy:worker -- --tag "$sha" --message "$sha $subject"
+echo "Deployed $sha ($subject). Cloudflare's version list shows it as tag $sha."
