@@ -60,9 +60,10 @@ phones can reach.
 ## Deploy to Cloudflare (free plan)
 
 1. `npx wrangler login`
-2. Commit your changes, then `npm run deploy`. It builds the committed code in
-   a clean checkout, because the build copies `.env` values into the Worker:
-   your local `.env` never reaches production. On the first deploy, Wrangler
+2. On `main`, up to date with GitHub, run `npm run deploy`. It deploys only
+   from `main` and builds the committed code in a clean checkout, because the
+   build copies `.env` values into the Worker: your local `.env` never
+   reaches production. Each Cloudflare version is tagged with its commit. On the first deploy, Wrangler
    creates a D1 database named `jeopardy-db` in your account and binds it. No
    IDs to copy: `wrangler.jsonc` refers to the database by name only.
 3. Host sign-in: set up Google sign-in (below), then
@@ -191,7 +192,7 @@ Optional env vars: `CLAUDE_BIN` (path to the CLI) and `CLAUDE_MODEL` (e.g.
 | `npm test` | End-to-end game test against a throwaway D1 in `.wrangler/e2e` (your dev data is untouched) |
 | `npm run lint` | ESLint |
 | `npm run preview` | Full Workers runtime locally (OpenNext build) |
-| `npm run deploy` | Build the committed code in a clean checkout and deploy it to Cloudflare Workers (`-- --build-only` to just build) |
+| `npm run deploy` | From an up-to-date `main`: build it in a clean checkout and deploy it to Cloudflare Workers (`-- --build-only` builds any branch without deploying) |
 | `npm run db:migrate:local` / `:remote` | Apply migrations |
 | `npm run db:seed:local` / `:remote` | Load the sample quizzes (safe to re-run) |
 | `npm run db:reset:local` | Wipe the local D1 and re-seed |
