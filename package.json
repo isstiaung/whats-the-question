@@ -37,7 +37,7 @@
     "tailwindcss": "^4",
     "tsx": "^4.23.0",
     "typescript": "^5",
-    "wrangler": "^4.110.0"
+    "wrangler": "^4.175.0"
   },
   "license": "MIT"
 }
