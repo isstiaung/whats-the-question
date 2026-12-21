@@ -1,5 +1,6 @@
 // Looking back at finished games: podium highlights, the clue-by-clue recap and the
 // all-time leaderboard. Read on page load (or once, when a game ends), never polled.
+import { clueImageUrl } from "./clue-image";
 import type { Highlight, JudgeVerdict, RoundKey, SubmissionStatus } from "./types";
 
 // ------------------------------------------------------------ highlights
@@ -81,6 +82,7 @@ export type RecapClue = {
   value: number | null;
   question: string;
   answer: string;
+  imageUrl: string | null;
   answers: RecapAnswer[];
 };
 
@@ -122,7 +124,8 @@ export async function getRecap(db: D1Database, runId: number): Promise<Recap | n
     db.prepare("SELECT name, score FROM Player WHERE runId = ? ORDER BY score DESC, name").bind(runId),
     db
       .prepare(
-        `SELECT pc.clueId AS id, c.round, c.name AS categoryName, cl.value, cl.question, cl.answer
+        `SELECT pc.clueId AS id, c.round, c.name AS categoryName, cl.value, cl.question, cl.answer,
+                (SELECT i.updatedAt FROM ClueImage i WHERE i.clueId = cl.id) AS imageAt
          FROM PlayedClue pc LEFT JOIN Clue cl ON cl.id = pc.clueId LEFT JOIN Category c ON c.id = cl.categoryId
          WHERE pc.runId = ? ORDER BY pc.playedAt, pc.rowid`
       )
@@ -137,10 +140,10 @@ export async function getRecap(db: D1Database, runId: number): Promise<Recap | n
       .bind(runId),
   ]);
   const answers = Map.groupBy(answersRes.results as (RecapAnswer & { clueId: string })[], (a) => a.clueId);
-  const played = cluesRes.results as (Omit<RecapClue, "answers" | "question"> & { question: string | null })[];
+  const played = cluesRes.results as (Omit<RecapClue, "answers" | "question" | "imageUrl"> & { question: string | null; imageAt: number | null })[];
   const clues = played
     .filter((c): c is typeof c & { question: string } => c.question !== null)
-    .map((c) => ({ ...c, answers: answers.get(c.id) ?? [] }));
+    .map((c) => ({ ...c, imageUrl: clueImageUrl(c.id, c.imageAt), answers: answers.get(c.id) ?? [] }));
   return {
     runId,
     quizTitle: run.title,

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { HostSubmission } from "@/lib/types";
 import { endGame, fixVerdict, returnToBoard } from "@/app/host/actions";
+import { ClueImage } from "@/components/ClueImage";
 import { ACTION_BAR, AnswerBox, Chip, ClueMeta, ErrorText, fmtDelta, useHostAction, VERDICTS, type HostClue } from "./shared";
 
 type ResultPhaseViewProps = {
@@ -26,6 +27,7 @@ export function ResultPhaseView({ runId, activeClue, revealAnswer, submissions: 
       {activeClue?.question && (
         <div className="rounded-xl border border-line bg-panel px-5 py-4 text-center">
           <p className="font-clue text-lg text-white">{activeClue.question}</p>
+          <ClueImage url={activeClue.imageUrl} className="mt-3 max-h-60" />
         </div>
       )}
 

@@ -3,6 +3,7 @@
 import type { HostSubmission } from "@/lib/types";
 import { Countdown } from "@/components/Countdown";
 import { lockSubmissions } from "@/app/host/actions";
+import { ClueImage } from "@/components/ClueImage";
 import { ACTION_BAR, AnswerBox, Chip, ClueMeta, ErrorText, fmtTime, useHostAction, type HostClue } from "./shared";
 
 type QuestionPhaseViewProps = {
@@ -37,6 +38,7 @@ export function QuestionPhaseView({
 
       <div className="rounded-xl border border-line bg-panel p-6 text-center">
         <h2 className="font-clue text-2xl leading-relaxed text-white">{activeClue.question}</h2>
+        <ClueImage url={activeClue.imageUrl} className="mt-3 max-h-60" />
       </div>
 
       <AnswerBox answer={activeClue.answer} compact />
