@@ -1,6 +1,7 @@
 "use client";
 
 import type { HostSubmission } from "@/lib/types";
+import { Countdown } from "@/components/Countdown";
 import { lockSubmissions } from "@/app/host/actions";
 import { AnswerBox, Chip, ClueMeta, ErrorText, fmtTime, useHostAction, type HostClue } from "./shared";
 
@@ -10,6 +11,8 @@ type QuestionPhaseViewProps = {
   submissions: HostSubmission[];
   answeredCount: number;
   playerCount: number;
+  timeLeftMs: number | null;
+  receivedAt: number;
 };
 
 export function QuestionPhaseView({
@@ -18,12 +21,19 @@ export function QuestionPhaseView({
   submissions,
   answeredCount,
   playerCount,
+  timeLeftMs,
+  receivedAt,
 }: QuestionPhaseViewProps) {
   const lock = useHostAction();
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <ClueMeta clue={activeClue} />
+      {timeLeftMs !== null && (
+        <p className="text-center">
+          <Countdown timeLeftMs={timeLeftMs} receivedAt={receivedAt} className="font-display text-3xl" />
+        </p>
+      )}
 
       <div className="rounded-xl border border-line bg-panel p-6 text-center">
         <h2 className="font-clue text-2xl leading-relaxed text-white">{activeClue.question}</h2>

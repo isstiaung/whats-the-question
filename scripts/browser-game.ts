@@ -143,7 +143,10 @@ async function play(browser: Browser, output: () => string) {
   };
 
   begin("a phone that loses its connection says so and keeps the answer");
+  await host.getByLabel("Answer countdown").selectOption("60");
+  await waitFor("the countdown rule", async () => (await poll()).quiz?.rules.answerSeconds === 60);
   const value = await pick(false);
+  for (const page of [tv, host, theo]) await page.getByRole("timer").waitFor();
   await theo.getByLabel("Your answer").fill("Theo's answer");
   await theoContext.setOffline(true);
   await press(theo, "Lock it in");

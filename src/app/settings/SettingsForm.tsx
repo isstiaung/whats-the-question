@@ -13,6 +13,7 @@ import {
   type UiTheme,
 } from "@/lib/settings";
 import type { HostEntry } from "@/lib/auth";
+import { AnswerSecondsSelect } from "@/components/AnswerSecondsSelect";
 import { addHost, createPairCode, removeHost, saveSettings, signOut, signOutAllDevices } from "./actions";
 
 export type AccountInfo = { email: string; isAdmin: boolean; hosts: HostEntry[] };
@@ -179,6 +180,10 @@ export function SettingsForm({ initial, account }: { initial: PublicSettings; ac
             onChange={(v) => update({ defaultRules: { ...draft.defaultRules, firstCorrectWins: v } })}
             label="One winner per clue"
             description="Only the first answer marked Correct scores; later right answers score $0. When off, every right answer scores. The final round always pays everyone who's right."
+          />
+          <AnswerSecondsSelect
+            value={draft.defaultRules.answerSeconds}
+            onChange={(v) => update({ defaultRules: { ...draft.defaultRules, answerSeconds: v } })}
           />
         </div>
       </Section>

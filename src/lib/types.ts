@@ -38,6 +38,8 @@ export type QuizRules = {
    * When false, every Correct answer scores (several winners per clue).
    */
   firstCorrectWins: boolean;
+  /** Countdown shown while phones answer, in seconds; 0 = none. The host still locks the answers. */
+  answerSeconds: number;
 };
 
 export type RunPublic = {
@@ -119,6 +121,8 @@ export type BoardPayload = {
   joinCode: string | null;
   /** Host asked the TV to show the join QR full screen (BOARD phase only). */
   joinOverlay: boolean;
+  /** Answer countdown at the moment of this poll (QUESTION phase, when the quiz has one). */
+  timeLeftMs: number | null;
 };
 
 export type HostSubmission = {
@@ -192,6 +196,8 @@ export type PlayPayload = {
   newRunAvailable: boolean;
   /** This phone's name has since joined on another phone, which now holds the player. */
   playingElsewhere: boolean;
+  /** Answer countdown at the moment of this poll (QUESTION phase, when the quiz has one). */
+  timeLeftMs: number | null;
 };
 
 export type ActionResult<T extends object = Record<never, never>> =
