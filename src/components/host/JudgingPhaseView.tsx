@@ -3,7 +3,7 @@
 import type { HostSubmission, JudgeVerdict } from "@/lib/types";
 import { finalizeClue, judgeRemaining, judgeSubmission } from "@/app/host/actions";
 import { answerState } from "@/lib/machines";
-import { AnswerBox, Chip, ClueMeta, ErrorText, fmtTime, useHostAction, type HostClue } from "./shared";
+import { AnswerBox, Chip, ClueMeta, ErrorText, fmtTime, useHostAction, VERDICTS, type HostClue } from "./shared";
 
 type JudgingPhaseViewProps = {
   runId: number;
@@ -23,27 +23,6 @@ function deltaFor(verdict: JudgeVerdict, stake: number): number {
 function fmtSigned(n: number): string {
   return n > 0 ? `+${money(n)}` : n < 0 ? `−${money(-n)}` : "$0";
 }
-
-const VERDICTS: { verdict: JudgeVerdict; label: string; idle: string; active: string }[] = [
-  {
-    verdict: "CORRECT",
-    label: "✓ Correct",
-    idle: "border-green-700/60 text-green-300 hover:bg-green-900/40",
-    active: "border-green-500 bg-green-700 text-white",
-  },
-  {
-    verdict: "INCORRECT",
-    label: "✗ Incorrect",
-    idle: "border-red-700/60 text-red-300 hover:bg-red-900/40",
-    active: "border-red-500 bg-red-700 text-white",
-  },
-  {
-    verdict: "NO_SCORE",
-    label: "Skip",
-    idle: "border-line text-slate-300 hover:bg-white/10",
-    active: "border-slate-300 bg-slate-600 text-white",
-  },
-];
 
 export function JudgingPhaseView({ runId, activeClue, submissions, oneWinner }: JudgingPhaseViewProps) {
   const finalize = useHostAction();
