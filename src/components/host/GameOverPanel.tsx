@@ -1,16 +1,18 @@
 "use client";
 
-import type { PlayerPublic, QuizTheme } from "@/lib/types";
+import type { Highlight, PlayerPublic, QuizTheme } from "@/lib/types";
+import { Highlights } from "@/components/Highlights";
 import { gameOverMessage } from "@/lib/theme";
 import { fmtMoney, MEDALS } from "./shared";
 
 type GameOverPanelProps = {
   players: PlayerPublic[];
   theme: QuizTheme;
+  highlights: Highlight[] | null;
 };
 
 /** Final standings shown when the run is over; the lobby renders below it. */
-export function GameOverPanel({ players, theme }: GameOverPanelProps) {
+export function GameOverPanel({ players, theme, highlights }: GameOverPanelProps) {
   const sorted = [...players].sort((a, b) => b.score - a.score);
   const winner = sorted[0] ?? null;
 
@@ -48,6 +50,11 @@ export function GameOverPanel({ players, theme }: GameOverPanelProps) {
           ))
         )}
       </div>
+      {highlights && highlights.length > 0 && (
+        <div className="mt-6">
+          <Highlights highlights={highlights} />
+        </div>
+      )}
     </section>
   );
 }

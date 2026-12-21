@@ -120,6 +120,9 @@ function LobbyNav() {
       <Link href="/studio" className="font-semibold text-[var(--jq-accent)] hover:underline">
         Create a quiz with AI →
       </Link>
+      <Link href="/leaderboard" className="text-slate-300 hover:underline">
+        Leaderboard
+      </Link>
       <Link href="/" className="text-slate-300 hover:underline">
         Home
       </Link>
@@ -215,7 +218,10 @@ function PastRunCard({ entry }: { entry: PastRun }) {
         <p className="font-bold text-white">{quizTitle}</p>
         {run.label && <span className="text-sm text-[var(--jq-accent)]">{run.label}</span>}
         <span className="ml-auto text-xs text-slate-400">
-          {fmtDate(run.endedAt ?? run.createdAt)}
+          {fmtDate(run.endedAt ?? run.createdAt)} ·{" "}
+          <Link href={`/recap?run=${run.id}`} className="font-semibold text-[var(--jq-accent)] hover:underline">
+            Recap
+          </Link>
         </span>
       </div>
       {players.length === 0 ? (
