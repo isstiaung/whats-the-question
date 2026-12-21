@@ -195,6 +195,7 @@ Optional env vars: `CLAUDE_BIN` (path to the CLI) and `CLAUDE_MODEL` (e.g.
 | --- | --- |
 | `npm run dev` | Next dev server with local D1 |
 | `npm test` | End-to-end game test against a throwaway D1 in `.wrangler/e2e` (your dev data is untouched) |
+| `npm run test:browser` | One short game on the real screens (TV, host, two phones) in Chromium, against its own throwaway D1. First time: `npx playwright install chromium`. Stop `npm run dev` first |
 | `npm run lint` | ESLint |
 | `npm run preview` | Full Workers runtime locally (OpenNext build) |
 | `npm run deploy` | From an up-to-date `main`: build it in a clean checkout and deploy it to Cloudflare Workers (`-- --build-only` builds any branch without deploying) |
@@ -230,7 +231,7 @@ also the context file for anyone working on the code with Claude Code.
 
 Issues and PRs are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Before
 opening a PR, run `npx tsc --noEmit`, `npm run lint` and `npm test` (CI runs
-all three). Changes to the game flow should come with new checks in
+all three, plus `npm run test:browser`). Changes to the game flow should come with new checks in
 `scripts/e2e-game.ts`.
 
 ## License
