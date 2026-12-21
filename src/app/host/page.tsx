@@ -1,7 +1,9 @@
 "use client";
 
+import { useState } from "react";
 import { useHostData } from "@/hooks/useHostData";
 import { useAudioPlayback } from "@/hooks/useAudioPlayback";
+import { ConnectionBadge } from "@/components/ConnectionBadge";
 import { useThemeVars } from "@/providers/SettingsProvider";
 import { oneWinner } from "@/lib/scoring";
 import {
@@ -42,7 +44,12 @@ export default function HostPage() {
     isJudgingPhase,
     isResultPhase,
     isGameOver,
+    connection,
   } = useHostData();
+
+  // The host may be playing too: wager clues stay unmarked unless they ask. Kept
+  // here because the grid unmounts for every clue.
+  const [showWagerClues, setShowWagerClues] = useState(false);
 
   // Theme music (if the host uploaded one in Settings) while players are answering.
   useAudioPlayback(isQuestionPhase);
@@ -62,6 +69,7 @@ export default function HostPage() {
 
   return (
     <div className="min-h-screen text-white" style={{ ...cssVars, backgroundColor: background }}>
+      <ConnectionBadge connection={connection} />
       {!data ? (
         <div className="flex h-screen items-center justify-center">
           <div className="text-center">
@@ -100,6 +108,8 @@ export default function HostPage() {
                       unplayedCount={unplayedCount}
                       dailyDoubles={rules.dailyDoubles}
                       firstCorrectWins={rules.firstCorrectWins}
+                      showWagerClues={showWagerClues}
+                      onShowWagerClues={setShowWagerClues}
                     />
                   )}
                   {isWageringPhase && activeClue && (

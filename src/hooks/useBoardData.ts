@@ -1,14 +1,11 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { connectionOf, fetchPoll } from "@/lib/client-net";
 import { POLL_MS, type BoardPayload } from "@/lib/types";
 import { DEFAULT_THEME } from "@/lib/theme";
 
-async function fetchBoard(): Promise<BoardPayload> {
-  const res = await fetch("/api/poll/board");
-  if (!res.ok) throw new Error(`Board poll failed: ${res.status}`);
-  return res.json();
-}
+const fetchBoard = () => fetchPoll<BoardPayload>("/api/poll/board");
 
 /** Single poll for the TV view. */
 export function useBoardData() {
@@ -48,6 +45,7 @@ export function useBoardData() {
     isFinalRound: activeRound === "FINAL_JEOPARDY",
     isGameOver: activeRound === "GAME_OVER" || run?.status === "COMPLETED",
     isLoading: query.isLoading,
+    connection: connectionOf(query),
     refetch: query.refetch,
   };
 }

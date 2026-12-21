@@ -15,9 +15,22 @@ type HostBoardGridProps = {
   unplayedCount: number;
   dailyDoubles: boolean;
   firstCorrectWins: boolean;
+  /** Mark the wager clues on the grid. Off by default: the host may be playing too. */
+  showWagerClues: boolean;
+  onShowWagerClues: (show: boolean) => void;
 };
 
-export function HostBoardGrid({ runId, quizId, categories, activeRound, unplayedCount, dailyDoubles, firstCorrectWins }: HostBoardGridProps) {
+export function HostBoardGrid({
+  runId,
+  quizId,
+  categories,
+  activeRound,
+  unplayedCount,
+  dailyDoubles,
+  firstCorrectWins,
+  showWagerClues,
+  onShowWagerClues,
+}: HostBoardGridProps) {
   const select = useHostAction();
   const advance = useHostAction();
   const ddToggle = useHostAction();
@@ -106,7 +119,7 @@ export function HostBoardGrid({ runId, quizId, categories, activeRound, unplayed
                 >
                   {cell.value != null ? fmtMoney(cell.value) : "?"}
                 </span>
-                {cell.isDailyDouble && (
+                {showWagerClues && cell.isDailyDouble && (
                   <span
                     title={`${terms.wagerClue} — only you can see this`}
                     className="absolute right-1 top-1 rounded bg-black/60 px-1 py-px font-mono text-[9px] font-bold tracking-widest text-[var(--jq-accent)] ring-1 ring-inset ring-[var(--jq-accent)]/40"
@@ -157,6 +170,18 @@ export function HostBoardGrid({ runId, quizId, categories, activeRound, unplayed
           {terms.wagerClue} clues: {dailyDoubles ? "On" : "Off"}
         </button>
         <ErrorText error={ddToggle.error} />
+
+        {dailyDoubles && (
+          <button
+            type="button"
+            aria-pressed={showWagerClues}
+            onClick={() => onShowWagerClues(!showWagerClues)}
+            title={showWagerClues ? "Hide them if you're playing too" : "Mark them on this board. Leave hidden if you're playing too"}
+            className="rounded-lg border border-line bg-panel px-4 py-1.5 text-xs font-semibold text-slate-400 transition-colors hover:bg-white/5 hover:text-slate-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jq-accent)]"
+          >
+            {showWagerClues ? "Hide" : "Show"} where {terms.wagerClue} clues are
+          </button>
+        )}
 
         <button
           type="button"

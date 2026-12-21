@@ -536,13 +536,17 @@ export async function joinRun(
   if (!runId) throw new GameError("No game is running yet — ask the host to start one");
   const run = await getRun(db, runId);
   if (!run || run.status !== "ACTIVE") throw new GameError("The current game has ended");
+  // Names match ignoring case ("maya" is Maya: phones capitalize differently) and
+  // keep the spelling they first joined with.
   // Rejoin-by-name: same name in the same run returns the existing player (phone
   // swap friendly) — and moves it to THIS device: the fresh deviceNonce signs the
   // previous phone out (it's told it's playing elsewhere), so a takeover shows.
   const deviceNonce = newDeviceNonce();
   const row = await db
     .prepare(
-      `INSERT INTO Player (runId, name, createdAt, deviceNonce) VALUES (?, ?, ?, ?)
+      `INSERT INTO Player (runId, name, createdAt, deviceNonce)
+       VALUES (?1, COALESCE((SELECT name FROM Player WHERE runId = ?1 AND name = ?2 COLLATE NOCASE
+                             ORDER BY name = ?2 DESC, id LIMIT 1), ?2), ?3, ?4)
        ON CONFLICT (runId, name) DO UPDATE SET deviceNonce = excluded.deviceNonce
        RETURNING id`
     )

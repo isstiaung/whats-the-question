@@ -34,7 +34,10 @@ round.
   **Incorrect** subtracts it, **Skip** scores 0. After picking the winner(s),
   one click marks everyone left as Incorrect or Skip.
 - The host can play too: until answers are locked, the host screen shows who
-  has answered but not what, and never the correct answer.
+  has answered but not what, and never the correct answer. The hidden wager
+  clues stay hidden from the host too, unless they ask to see them.
+- A screen that loses its connection says **Reconnecting…** and catches up by
+  itself. An answer that didn't send stays on the phone, ready to try again.
 - Every game is saved with its final scores, and any quiz can be replayed.
 
 The names of the rounds and wager clues are yours to choose in **Settings**.

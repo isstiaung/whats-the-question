@@ -2,6 +2,7 @@
 
 import type { CSSProperties } from "react";
 import { usePlayerData } from "@/hooks/usePlayerData";
+import { ConnectionBadge } from "@/components/ConnectionBadge";
 import { useWakeLock } from "@/hooks/useWakeLock";
 import { playScreen } from "@/lib/machines";
 import { roundLabel as labelFor } from "@/lib/settings";
@@ -46,6 +47,7 @@ export default function PlayPage() {
     // Latest poll + loading
     payload,
     isLoading,
+    connection,
     refetch,
   } = usePlayerData();
 
@@ -162,6 +164,7 @@ export default function PlayPage() {
   // there is never a flash of unthemed background between screens.
   return (
     <div style={themeVars} className="min-h-screen bg-stage">
+      <ConnectionBadge connection={connection} strip />
       {renderContent()}
     </div>
   );

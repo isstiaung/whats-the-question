@@ -5,6 +5,7 @@ import type { CSSProperties } from "react";
 import { useSettings, useThemeVars } from "@/providers/SettingsProvider";
 import { roundLabel } from "@/lib/settings";
 import { useBoardData } from "@/hooks/useBoardData";
+import { ConnectionBadge } from "@/components/ConnectionBadge";
 import { JoinQr, TVBoardGrid } from "@/components/board";
 import type { ActiveCluePublic, PlayerPublic, ResultRow } from "@/lib/types";
 
@@ -40,6 +41,7 @@ export default function BoardPage() {
     isFinalRound,
     isGameOver,
     isLoading,
+    connection,
   } = useBoardData();
 
   const [showScoreOverlay, setShowScoreOverlay] = useState(false);
@@ -60,6 +62,7 @@ export default function BoardPage() {
   if (isLoading && !hasRun) {
     return (
       <div className="min-h-screen bg-stage flex items-center justify-center" style={themeVars}>
+        <ConnectionBadge connection={connection} />
         <div className="animate-spin rounded-full h-16 w-16 border-b-2 border-[var(--jq-accent)]" />
       </div>
     );
@@ -72,6 +75,7 @@ export default function BoardPage() {
         className="min-h-screen bg-stage flex flex-col items-center justify-center p-8 text-center"
         style={themeVars}
       >
+        <ConnectionBadge connection={connection} />
         <h1 className="text-7xl font-bold text-[var(--jq-accent)] mb-6">{appName}</h1>
         <p className="text-2xl text-slate-400">Waiting for the host to start a game…</p>
       </div>
@@ -88,6 +92,7 @@ export default function BoardPage() {
       className="h-screen flex flex-col bg-[color-mix(in_srgb,var(--jq-round)_45%,black)] text-white overflow-hidden"
       style={themeVars}
     >
+      <ConnectionBadge connection={connection} />
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-h-0">
         {isGameOver ? (

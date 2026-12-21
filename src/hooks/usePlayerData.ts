@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { connectionOf, fetchPoll } from "@/lib/client-net";
 import { POLL_MS, type PlayPayload } from "@/lib/types";
 import { DEFAULT_THEME } from "@/lib/theme";
 
@@ -41,11 +42,7 @@ function subscribe(callback: () => void): () => void {
 }
 
 // Who the player is comes from the signed jq_player cookie, not the URL.
-async function fetchPlay(): Promise<PlayPayload> {
-  const res = await fetch("/api/poll/play");
-  if (!res.ok) throw new Error(`Play poll failed: ${res.status}`);
-  return res.json();
-}
+const fetchPlay = () => fetchPoll<PlayPayload>("/api/poll/play");
 
 /** Single poll for the phone controller, plus localStorage identity. */
 export function usePlayerData() {
@@ -128,6 +125,7 @@ export function usePlayerData() {
     /** The latest poll, for playScreen(). */
     payload: data ?? null,
     isLoading: query.isLoading,
+    connection: connectionOf(query),
     refetch: query.refetch,
   };
 }
