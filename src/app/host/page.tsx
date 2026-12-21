@@ -44,6 +44,7 @@ export default function HostPage() {
     isResultPhase,
     isGameOver,
     connection,
+    receivedAt,
   } = useHostData();
 
   // The host may be playing too: wager clues stay unmarked unless they ask. Kept
@@ -107,6 +108,7 @@ export default function HostPage() {
                       unplayedCount={unplayedCount}
                       dailyDoubles={rules.dailyDoubles}
                       firstCorrectWins={rules.firstCorrectWins}
+                      answerSeconds={rules.answerSeconds}
                       showWagerClues={showWagerClues}
                       onShowWagerClues={setShowWagerClues}
                     />
@@ -126,6 +128,8 @@ export default function HostPage() {
                       submissions={submissions}
                       answeredCount={answeredCount}
                       playerCount={players.length}
+                      timeLeftMs={data.timeLeftMs}
+                      receivedAt={receivedAt}
                     />
                   )}
                   {isJudgingPhase && activeClue && (

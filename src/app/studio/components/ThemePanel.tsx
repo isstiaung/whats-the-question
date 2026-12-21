@@ -1,5 +1,6 @@
 "use client";
 
+import { AnswerSecondsSelect } from "@/components/AnswerSecondsSelect";
 import { useRouter } from "next/navigation";
 import { useSettings } from "@/providers/SettingsProvider";
 import { useEffect, useState, useTransition } from "react";
@@ -34,6 +35,7 @@ export function ThemePanel({ quiz }: { quiz: StudioQuiz }) {
   const [messages, setMessages] = useState<MsgRow[]>(seedMessages(t));
   const [dailyDoubles, setDailyDoubles] = useState(quiz.rules.dailyDoubles);
   const [firstCorrectWins, setFirstCorrectWins] = useState(quiz.rules.firstCorrectWins);
+  const [answerSeconds, setAnswerSeconds] = useState(quiz.rules.answerSeconds);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -84,7 +86,7 @@ export function ThemePanel({ quiz }: { quiz: StudioQuiz }) {
         title: quiz.title,
         description: quiz.description,
         theme,
-        rules: { dailyDoubles, firstCorrectWins },
+        rules: { dailyDoubles, firstCorrectWins, answerSeconds },
       });
       if (res.ok) {
         setSaved(true);
@@ -229,6 +231,9 @@ export function ThemePanel({ quiz }: { quiz: StudioQuiz }) {
               </span>
             </span>
           </label>
+          <div className="mt-3">
+            <AnswerSecondsSelect value={answerSeconds} onChange={setAnswerSeconds} />
+          </div>
         </section>
 
         <div className="flex items-center gap-3 border-t border-line pt-4">

@@ -3,6 +3,7 @@
 import type { HostSubmission, JudgeVerdict } from "@/lib/types";
 import { finalizeClue, judgeRemaining, judgeSubmission } from "@/app/host/actions";
 import { answerState } from "@/lib/machines";
+import { matchesAnswer } from "@/lib/scoring";
 import { AnswerBox, Chip, ClueMeta, ErrorText, fmtTime, useHostAction, VERDICTS, type HostClue } from "./shared";
 
 type JudgingPhaseViewProps = {
@@ -61,6 +62,7 @@ export function JudgingPhaseView({ runId, activeClue, submissions, oneWinner }: 
                 submission={s}
                 isWagerClue={isWagerClue}
                 clueValue={activeClue.value}
+                matches={!!activeClue.answer && s.status === "ANSWERED" && matchesAnswer(s.answerText, activeClue.answer)}
                 // Submissions arrive in submission order: an earlier Correct answer means this one would score 0.
                 fasterCorrect={oneWinner ? (submissions.slice(0, i).find((e) => e.verdict === "CORRECT")?.playerName ?? null) : null}
               />
@@ -124,11 +126,13 @@ type JudgeRowProps = {
   submission: HostSubmission;
   isWagerClue: boolean;
   clueValue: number | null;
+  /** The typed answer is the correct one word for word: the server pre-marked it Correct. */
+  matches: boolean;
   /** Under the one-winner rule: who already has an earlier Correct answer (this one would score 0). */
   fasterCorrect: string | null;
 };
 
-function JudgeRow({ runId, submission: s, isWagerClue, clueValue, fasterCorrect }: JudgeRowProps) {
+function JudgeRow({ runId, submission: s, isWagerClue, clueValue, matches, fasterCorrect }: JudgeRowProps) {
   const judge = useHostAction();
   const playerSkipped = s.status === "SKIPPED";
   // Wager clues stake the wager (missing wager = 0); regular clues the value.
@@ -149,6 +153,7 @@ function JudgeRow({ runId, submission: s, isWagerClue, clueValue, fasterCorrect 
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-bold text-white">{s.playerName}</span>
         {s.wager != null && <Chip tone="amber">wagered {money(s.wager)}</Chip>}
+        {matches && <Chip tone="green">Matches the answer</Chip>}
         <span className="text-xs text-slate-400">{fmtTime(s.submittedAt)}</span>
 
         <div className="ml-auto flex flex-wrap items-center gap-1.5">

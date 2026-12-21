@@ -2,6 +2,7 @@
 // Stored as JSON in AppState.settings (migration 0002); the music file lives in
 // the Media table. Everything resolves against DEFAULT_SETTINGS so a fresh or
 // partially-filled row always yields a complete, valid object.
+import { DEFAULT_RULES, isAnswerSeconds } from "./theme";
 import type { QuizRules, RoundKey } from "./types";
 
 export const DEFAULT_APP_NAME = "What's the Question?";
@@ -97,7 +98,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   terms: { round1: "Round One", round2: "Round Two", finalRound: "Final Round", wagerClue: "Double Down" },
   theme: THEME_PRESETS[0].theme,
   overrideQuizColors: false,
-  defaultRules: { dailyDoubles: true, firstCorrectWins: true },
+  defaultRules: DEFAULT_RULES,
   music: { enabled: true, volume: 0.5 },
 };
 
@@ -149,6 +150,7 @@ export function resolveSettings(raw: string | null | undefined): AppSettings {
     defaultRules: {
       dailyDoubles: bool(rules.dailyDoubles, d.defaultRules.dailyDoubles),
       firstCorrectWins: bool(rules.firstCorrectWins, d.defaultRules.firstCorrectWins),
+      answerSeconds: isAnswerSeconds(rules.answerSeconds) ? rules.answerSeconds : d.defaultRules.answerSeconds,
     },
     music: { enabled: bool(music.enabled, d.music.enabled), volume },
   };

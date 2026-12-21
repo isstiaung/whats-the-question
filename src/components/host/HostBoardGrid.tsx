@@ -3,7 +3,8 @@
 import { useSettings } from "@/providers/SettingsProvider";
 import { useState } from "react";
 import type { BoardCategory, RoundKey } from "@/lib/types";
-import { advanceRound, selectClue, setDailyDoubles, setFirstCorrectWins, startFinalJeopardy } from "@/app/host/actions";
+import { advanceRound, selectClue, setAnswerSeconds, setDailyDoubles, setFirstCorrectWins, startFinalJeopardy } from "@/app/host/actions";
+import { AnswerSecondsSelect } from "@/components/AnswerSecondsSelect";
 import { CategoryDescriptionModal } from "@/components/CategoryDescriptionModal";
 import { ConfirmButton, ErrorText, fmtMoney, useHostAction } from "./shared";
 
@@ -15,6 +16,7 @@ type HostBoardGridProps = {
   unplayedCount: number;
   dailyDoubles: boolean;
   firstCorrectWins: boolean;
+  answerSeconds: number;
   /** Mark the wager clues on the grid. Off by default: the host may be playing too. */
   showWagerClues: boolean;
   onShowWagerClues: (show: boolean) => void;
@@ -28,6 +30,7 @@ export function HostBoardGrid({
   unplayedCount,
   dailyDoubles,
   firstCorrectWins,
+  answerSeconds,
   showWagerClues,
   onShowWagerClues,
 }: HostBoardGridProps) {
@@ -35,6 +38,7 @@ export function HostBoardGrid({
   const advance = useHostAction();
   const ddToggle = useHostAction();
   const winnerToggle = useHostAction();
+  const countdown = useHostAction();
   const { terms } = useSettings();
   const [modalCategory, setModalCategory] = useState<{ name: string; description: string | null } | null>(null);
 
@@ -201,6 +205,13 @@ export function HostBoardGrid({
           One winner per clue: {firstCorrectWins ? "On" : "Off"}
         </button>
         <ErrorText error={winnerToggle.error} />
+
+        <AnswerSecondsSelect
+          value={answerSeconds}
+          disabled={countdown.isPending}
+          onChange={(seconds) => countdown.exec(() => setAnswerSeconds(quizId, seconds))}
+        />
+        <ErrorText error={countdown.error} />
       </div>
 
       {modalCategory && (

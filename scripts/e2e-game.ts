@@ -11,6 +11,7 @@ import { GameError } from "../src/lib/db";
 import { exportQuizSql } from "../src/lib/publish";
 import { resolveRules } from "../src/lib/theme";
 import { PHASE_EDGES, PHASES, phaseRefusal, playScreen, type PhaseAction } from "../src/lib/machines";
+import { matchesAnswer } from "../src/lib/scoring";
 import { moveQuiz } from "../src/lib/quiz-lifecycle";
 import { DEFAULT_SETTINGS, MUSIC_MAX_BYTES, resolveSettings } from "../src/lib/settings";
 import { deleteThemeMusic, getSettings, getThemeMusic, putThemeMusic, saveSettings } from "../src/lib/settings-store";
@@ -858,6 +859,64 @@ async function main() {
     .first<{ scores: number; deltas: number }>();
   check("fixes: scores equal the audit trail plus manual adjustments", fixAudit?.scores === (fixAudit?.deltas ?? 0) + 2050, fixAudit);
   await game.endGame(db, fixRun);
+
+  // ---------- suggested verdicts + answer countdown ----------
+  for (const [given, correct, want] of [
+    ["what is hogwarts?", "Hogwarts", true],
+    ["THE  beatles", "Beatles", true],
+    ["Beyonce", "Beyoncé", true],
+    ["sd burman", "S.D. Burman (Sachin Dev Burman)", false],
+    ["S D Burman", "S.D. Burman (Sachin Dev Burman)", true],
+    ["1000", "1,000", true],
+    ["5", "-5", false],
+    ["C", "C++", false],
+    ["Hogwart", "Hogwarts", false],
+    ["Hogwarts School", "Hogwarts", false],
+    ["???", "Hogwarts", false],
+    ["का", "की", false],
+    ["राज", "राज", true],
+  ] as const) {
+    check(`"${given}" ${want ? "matches" : "doesn't match"} "${correct}"`, matchesAnswer(given, correct) === want);
+  }
+
+  const timeRun = await game.startRun(db, "harry-potter", "countdown");
+  const [ida, jon, kit] = [await game.joinRun(db, "Ida"), await game.joinRun(db, "Jon"), await game.joinRun(db, "Kit")];
+  await expectGameError("an odd countdown is refused", () => game.setAnswerSeconds(db, "harry-potter", 31));
+  await expectGameError("a rule can't take another rule's type", () => game.setQuizRule(db, "harry-potter", "dailyDoubles", 30 as never));
+  const s1 = await r1Clue(false, 0);
+  await game.selectClue(db, timeRun, s1.id);
+  check("no countdown by default", (await pollBoard(db)).timeLeftMs === null && (await pollPlay(db, ida.playerId)).timeLeftMs === null);
+  await expectGameError("countdown can't change mid-clue", () => game.setAnswerSeconds(db, "harry-potter", 30));
+  const s1Answer = (await game.getClue(db, s1.id))!.answer;
+  await game.submitAnswer(db, timeRun, ida.playerId, s1.id, `What is ${s1Answer.toUpperCase()}?`);
+  await game.submitAnswer(db, timeRun, jon.playerId, s1.id, "no idea");
+  await game.skipClue(db, timeRun, kit.playerId, s1.id);
+  await game.lockSubmissions(db, timeRun);
+  check("locking marks the matching answer Correct and leaves the rest to the host", (await subOf(ida.playerId)).verdict === "CORRECT" && (await subOf(jon.playerId)).verdict === null && (await subOf(kit.playerId)).verdict === null);
+  check("a suggestion applies no points", (await score(ida.playerId)) === 0 && (await subOf(ida.playerId)).scoreDelta === null);
+  check("phones don't see the suggestion", (await pollPlay(db, ida.playerId)).me?.submission?.verdict === null);
+  await expectGameError("suggestions don't replace judging", () => game.finalizeClue(db, timeRun));
+  await game.judgeSubmission(db, timeRun, (await subOf(ida.playerId)).id, "INCORRECT");
+  await game.judgeRemaining(db, timeRun, "NO_SCORE");
+  await game.finalizeClue(db, timeRun);
+  check("the host's call beats the suggestion", (await score(ida.playerId)) === -s1.value);
+  await game.returnToBoard(db, timeRun);
+
+  await game.setAnswerSeconds(db, "harry-potter", 30);
+  const s2 = await r1Clue(true);
+  await game.selectClue(db, timeRun, s2.id);
+  check("no countdown while wagering", (await pollBoard(db)).timeLeftMs === null);
+  await game.revealQuestion(db, timeRun);
+  const ticking = [(await pollBoard(db)).timeLeftMs, (await pollHost(db)).timeLeftMs, (await pollPlay(db, ida.playerId)).timeLeftMs];
+  check("TV, host and phones count down from the reveal", ticking.every((ms) => ms !== null && ms > 25_000 && ms <= 30_000), ticking);
+  await db.prepare("UPDATE GameRun SET questionOpenedAt = questionOpenedAt - 60000 WHERE id = ?").bind(timeRun).run();
+  check("the countdown stops at zero", (await pollBoard(db)).timeLeftMs === 0);
+  await game.submitAnswer(db, timeRun, jon.playerId, s2.id, "late but open");
+  check("answers stay open until the host locks", (await subOf(jon.playerId)).status === "ANSWERED");
+  await game.lockSubmissions(db, timeRun);
+  check("no countdown while judging", (await pollBoard(db)).timeLeftMs === null);
+  await game.endGame(db, timeRun);
+  await game.setAnswerSeconds(db, "harry-potter", 0);
   await game.exitToLobby(db);
 
   // ---------- auth: post-sign-in redirects stay on this site ----------
@@ -965,7 +1024,7 @@ async function main() {
     appName: "  Smith Family Trivia  ",
     terms: { ...DEFAULT_SETTINGS.terms, wagerClue: "Daily Double" },
     theme: { ...DEFAULT_SETTINGS.theme, accent: "#22D3EE" },
-    defaultRules: { dailyDoubles: false, firstCorrectWins: false },
+    defaultRules: { dailyDoubles: false, firstCorrectWins: false, answerSeconds: 45 },
   };
   await saveSettings(db, custom);
   const reread = await getSettings(db);
@@ -979,10 +1038,10 @@ async function main() {
   check("partial JSON keeps the rest default", resolveSettings('{"terms":{"round1":"Warm-up"}}').terms.finalRound === DEFAULT_SETTINGS.terms.finalRound);
   check(
     "stored quiz rules drop the retired penalizeIncorrect",
-    JSON.stringify(resolveRules('{"penalizeIncorrect":true,"dailyDoubles":false}')) === '{"dailyDoubles":false,"firstCorrectWins":true}'
+    JSON.stringify(resolveRules('{"penalizeIncorrect":true,"dailyDoubles":false}')) === '{"dailyDoubles":false,"firstCorrectWins":true,"answerSeconds":0}'
   );
   check("one-winner rule defaults on for quizzes stored without it", resolveRules('{"dailyDoubles":true}').firstCorrectWins === true);
-  check("custom default rules persist", (await getSettings(db)).defaultRules.firstCorrectWins === false);
+  check("custom default rules persist", (await getSettings(db)).defaultRules.firstCorrectWins === false && reread.defaultRules.answerSeconds === 45);
   check("legacy settings JSON drops penalizeIncorrect", !("penalizeIncorrect" in resolveSettings('{"defaultRules":{"penalizeIncorrect":true}}').defaultRules));
 
   const bytes = new Uint8Array(250_000).map((_, i) => i % 251);

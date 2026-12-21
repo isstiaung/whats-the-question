@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { skipClue, submitAnswer } from "@/app/play/actions";
+import { Countdown } from "@/components/Countdown";
 import { sendAction } from "@/lib/client-net";
 import {
   ErrorBanner,
@@ -29,6 +30,8 @@ type AnswerFormProps = {
   hasSubmitted: boolean;
   hasSkipped: boolean;
   submittedAnswer: string | null;
+  timeLeftMs: number | null;
+  receivedAt: number;
   /** Called after a successful submit/skip so the page can refetch. */
   onSaved: () => void;
 };
@@ -46,6 +49,8 @@ export function AnswerForm({
   hasSubmitted,
   hasSkipped,
   submittedAnswer,
+  timeLeftMs,
+  receivedAt,
   onSaved,
 }: AnswerFormProps) {
   const [answer, setAnswer] = useState("");
@@ -100,6 +105,9 @@ export function AnswerForm({
     <header className="bg-black/40 px-4 py-3 border-b border-line">
       <div className="flex justify-between items-center gap-3">
         <p className="text-white font-semibold truncate">{categoryName}</p>
+        {timeLeftMs !== null && (
+          <Countdown timeLeftMs={timeLeftMs} receivedAt={receivedAt} className="shrink-0 font-display text-xl" />
+        )}
         {stake && (
           <div className="text-right shrink-0">
             <p className="font-display text-xl leading-none text-[var(--jq-accent)]">

@@ -5,6 +5,7 @@ import type { CSSProperties } from "react";
 import { useSettings, useThemeVars } from "@/providers/SettingsProvider";
 import { roundLabel } from "@/lib/settings";
 import { useBoardData } from "@/hooks/useBoardData";
+import { Countdown } from "@/components/Countdown";
 import { ConnectionBadge } from "@/components/ConnectionBadge";
 import { JoinQr, TVBoardGrid } from "@/components/board";
 import type { ActiveCluePublic, PlayerPublic, ResultRow } from "@/lib/types";
@@ -42,6 +43,8 @@ export default function BoardPage() {
     isGameOver,
     isLoading,
     connection,
+    receivedAt,
+    data,
   } = useBoardData();
 
   const [showScoreOverlay, setShowScoreOverlay] = useState(false);
@@ -118,7 +121,12 @@ export default function BoardPage() {
         ) : isWageringPhase && activeClue ? (
           <WageringView activeClue={activeClue} categoryDescription={activeCategoryDescription} />
         ) : isQuestionPhase && activeClue ? (
-          <QuestionView activeClue={activeClue} answeredCount={answeredCount} />
+          <QuestionView
+            activeClue={activeClue}
+            answeredCount={answeredCount}
+            timeLeftMs={data?.timeLeftMs ?? null}
+            receivedAt={receivedAt}
+          />
         ) : isJudgingPhase && activeClue ? (
           <JudgingView activeClue={activeClue} />
         ) : isResultPhase ? (
@@ -248,9 +256,13 @@ function ClueHeader({ activeClue }: { activeClue: ActiveCluePublic }) {
 function QuestionView({
   activeClue,
   answeredCount,
+  timeLeftMs,
+  receivedAt,
 }: {
   activeClue: ActiveCluePublic;
   answeredCount: number;
+  timeLeftMs: number | null;
+  receivedAt: number;
 }) {
   return (
     <div className="flex-1 flex flex-col items-center justify-center p-12">
@@ -258,6 +270,9 @@ function QuestionView({
       <h2 className="text-5xl font-bold text-white text-center leading-relaxed max-w-5xl">
         {activeClue.question}
       </h2>
+      {timeLeftMs !== null && (
+        <Countdown timeLeftMs={timeLeftMs} receivedAt={receivedAt} className="mt-10 font-display text-6xl" />
+      )}
       <p className="text-lg text-white/40 mt-10">
         {answeredCount === 1 ? "1 answer in" : `${answeredCount} answers in`}
       </p>
