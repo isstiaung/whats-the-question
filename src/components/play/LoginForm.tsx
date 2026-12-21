@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { joinRun } from "@/app/play/actions";
+import { sendAction } from "@/lib/client-net";
 import type { QuizTheme } from "@/lib/types";
 import { useSettings } from "@/providers/SettingsProvider";
 import { ErrorBanner, EYEBROW, FIELD, PRIMARY_BTN, STAGE } from "./ui";
@@ -31,7 +32,7 @@ export function LoginForm({ theme, onLogin, playingElsewhere = false }: LoginFor
     }
 
     startTransition(async () => {
-      const result = await joinRun(trimmed);
+      const result = await sendAction(() => joinRun(trimmed));
       if (result.ok) {
         onLogin(result.playerId, result.runId);
       } else {

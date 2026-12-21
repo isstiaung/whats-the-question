@@ -70,6 +70,8 @@ async function main() {
   check("join assigns distinct players", new Set([alice.playerId, bob.playerId, cara.playerId]).size === 3);
   const rejoin = await game.joinRun(db, "  Alice ");
   check("rejoin by name returns same player", rejoin.playerId === alice.playerId);
+  check("rejoin ignores capitalization", (await game.joinRun(db, "aLiCe")).playerId === alice.playerId);
+  check("the first spelling is kept", (await pollPlay(db, alice.playerId)).me?.player.name === "Alice");
   check("phone: before hydration → LOADING", playScreen({ hydrated: false, storedPlayerId: alice.playerId, payload: null, loading: true }) === "LOADING");
   check("phone: no identity → JOIN", playScreen({ hydrated: true, storedPlayerId: null, payload: await pollPlay(db, null), loading: false }) === "JOIN");
   check("phone: identity not confirmed yet → LOADING", playScreen({ hydrated: true, storedPlayerId: alice.playerId, payload: null, loading: true }) === "LOADING");
