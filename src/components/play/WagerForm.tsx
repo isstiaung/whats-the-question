@@ -3,6 +3,7 @@
 import { useSettings } from "@/providers/SettingsProvider";
 import { useState, useTransition } from "react";
 import { submitWager } from "@/app/play/actions";
+import { sendAction } from "@/lib/client-net";
 import { ErrorBanner, EYEBROW, FIELD, formatMoney, PhoneHeader, PRIMARY_BTN, STAGE } from "./ui";
 
 type WagerFormProps = {
@@ -53,7 +54,7 @@ export function WagerForm({
     }
 
     startTransition(async () => {
-      const result = await submitWager(runId, playerId, clueId, amount);
+      const result = await sendAction(() => submitWager(runId, playerId, clueId, amount));
       if (result.ok) {
         onSaved();
       } else {

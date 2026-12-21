@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { skipClue, submitAnswer } from "@/app/play/actions";
+import { sendAction } from "@/lib/client-net";
 import {
   ErrorBanner,
   EYEBROW,
@@ -74,7 +75,7 @@ export function AnswerForm({
     }
 
     startTransition(async () => {
-      const result = await submitAnswer(runId, playerId, clueId, trimmed);
+      const result = await sendAction(() => submitAnswer(runId, playerId, clueId, trimmed));
       if (result.ok) {
         onSaved();
       } else {
@@ -86,7 +87,7 @@ export function AnswerForm({
   const handleSkip = () => {
     setError(null);
     startTransition(async () => {
-      const result = await skipClue(runId, playerId, clueId);
+      const result = await sendAction(() => skipClue(runId, playerId, clueId));
       if (result.ok) {
         onSaved();
       } else {
