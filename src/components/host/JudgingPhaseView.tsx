@@ -4,7 +4,7 @@ import type { HostSubmission, JudgeVerdict } from "@/lib/types";
 import { finalizeClue, judgeRemaining, judgeSubmission } from "@/app/host/actions";
 import { answerState } from "@/lib/machines";
 import { matchesAnswer } from "@/lib/scoring";
-import { AnswerBox, Chip, ClueMeta, ErrorText, fmtTime, useHostAction, VERDICTS, type HostClue } from "./shared";
+import { ACTION_BAR, AnswerBox, Chip, ClueMeta, ErrorText, fmtTime, useHostAction, VERDICTS, type HostClue } from "./shared";
 
 type JudgingPhaseViewProps = {
   runId: number;
@@ -96,7 +96,7 @@ export function JudgingPhaseView({ runId, activeClue, submissions, oneWinner }: 
         )}
       </div>
 
-      <div className="flex flex-col items-center gap-2">
+      <div className={ACTION_BAR}>
         <button
           type="button"
           onClick={() => finalize.exec(() => finalizeClue(runId))}
@@ -171,7 +171,7 @@ function JudgeRow({ runId, submission: s, isWagerClue, clueValue, matches, faste
                   // Clicking the selected verdict again clears it.
                   onClick={() => judge.exec(() => judgeSubmission(runId, s.id, active ? "CLEAR" : v.verdict))}
                   disabled={judge.isPending}
-                  className={`rounded-lg border px-3 py-1 text-sm font-bold transition-colors disabled:opacity-50 ${
+                  className={`rounded-lg border px-2.5 py-2 text-sm font-bold transition-colors disabled:opacity-50 md:px-3 md:py-1 ${
                     active ? v.active : v.idle
                   }`}
                 >
