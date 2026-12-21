@@ -126,6 +126,8 @@ export function usePlayerData() {
     payload: data ?? null,
     isLoading: query.isLoading,
     connection: connectionOf(query),
+    /** When the latest poll landed (the countdown runs from it). */
+    receivedAt: query.dataUpdatedAt,
     refetch: query.refetch,
   };
 }
