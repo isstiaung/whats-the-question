@@ -31,7 +31,6 @@ export default function HostPage() {
     categories,
     players,
     submissions,
-    results,
     activeClue,
     wagerCount,
     answeredCount,
@@ -142,7 +141,7 @@ export default function HostPage() {
                       runId={run.id}
                       activeClue={activeClue}
                       revealAnswer={data.revealAnswer}
-                      results={results}
+                      submissions={submissions}
                     />
                   )}
                   {(isWageringPhase || isQuestionPhase || isJudgingPhase) && !activeClue && (

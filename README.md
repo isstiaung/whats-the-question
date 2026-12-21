@@ -33,6 +33,8 @@ round.
 - The host judges every answer: **Correct** adds the clue's value,
   **Incorrect** subtracts it, **Skip** scores 0. After picking the winner(s),
   one click marks everyone left as Incorrect or Skip.
+- Called one wrong? **Fix** on the result screen changes the verdict and
+  re-scores that clue, before you go back to the board.
 - The host can play too: until answers are locked, the host screen shows who
   has answered but not what, and never the correct answer. The hidden wager
   clues stay hidden from the host too, unless they ask to see them.
