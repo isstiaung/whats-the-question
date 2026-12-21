@@ -12,6 +12,7 @@ import { newDeviceNonce } from "./auth";
 import { rotateJoinCode } from "./auth-store";
 import { getSettings } from "./settings-store";
 import {
+  FIX_VERDICT_PHASE,
   JUDGE_PHASE,
   PHASE_EDGES,
   PLAYER_WRITE_PHASE,
@@ -22,7 +23,7 @@ import {
   type PhaseAction,
   type PhaseTarget,
 } from "./machines";
-import type { Phase, QuizRules, RoundKey, Verdict } from "./types";
+import type { JudgeVerdict, Phase, QuizRules, RoundKey, Verdict } from "./types";
 
 export type RunRow = {
   id: number;
@@ -319,6 +320,56 @@ export async function judgeRemaining(db: D1Database, runId: number, verdict: "IN
   return res.meta.changes;
 }
 
+/** Matches only while the run is still showing this clue's result (binds ?1 runId, ?2 clueId). */
+const STILL_RESULT_SQL = `EXISTS (SELECT 1 FROM GameRun r
+  WHERE r.id = ?1 AND r.phase = 'RESULT' AND r.status = 'ACTIVE' AND r.activeClueId = ?2)`;
+
+/**
+ * Sets every answer's scoreDelta on a clue from the verdicts as they stand inside
+ * the batch. Shared by finalizeClue and fixVerdict, so a corrected clue scores
+ * exactly as if it had been judged that way the first time.
+ */
+function scoreAnswers(db: D1Database, runId: number, clue: ClueRow, onlyIf = "1"): D1PreparedStatement {
+  // Wager clues stake the player's wager (missing = 0); regular clues the value.
+  const wagered = isWagerClue(clue);
+  const stake = wagered
+    ? `COALESCE((SELECT w.amount FROM Wager w
+                 WHERE w.runId = Submission.runId AND w.clueId = Submission.clueId AND w.playerId = Submission.playerId), 0)`
+    : "?3";
+  // One winner per clue: a Correct answer scores 0 when another Correct answer was
+  // submitted earlier (ties: the lower row id). The rule can't change mid-clue (setQuizRule).
+  const beaten = oneWinner(clue.rules, clue.round === "FINAL_JEOPARDY")
+    ? `EXISTS (SELECT 1 FROM Submission e
+               WHERE e.runId = Submission.runId AND e.clueId = Submission.clueId
+                 AND e.verdict = 'CORRECT' AND e.status != 'SKIPPED'
+                 AND (e.submittedAt < Submission.submittedAt OR (e.submittedAt = Submission.submittedAt AND e.id < Submission.id)))`
+    : "0";
+  return db
+    .prepare(
+      `UPDATE Submission SET scoreDelta = CASE
+         WHEN status = 'SKIPPED' THEN 0
+         WHEN verdict = 'CORRECT' AND ${beaten} THEN 0
+         WHEN verdict = 'CORRECT' THEN ${stake}
+         WHEN verdict = 'INCORRECT' THEN -(${stake})
+         ELSE 0 END
+       WHERE runId = ?1 AND clueId = ?2 AND ${onlyIf}`
+    )
+    .bind(...(wagered ? [runId, clue.id] : [runId, clue.id, clue.value ?? 0]));
+}
+
+/** Adds a clue's recorded deltas to the players' scores, or takes them back out ("-"). */
+function addDeltasToScores(db: D1Database, runId: number, clueId: string, sign: "+" | "-", onlyIf = "1"): D1PreparedStatement {
+  return db
+    .prepare(
+      `UPDATE Player SET score = score ${sign} (
+         SELECT s.scoreDelta FROM Submission s WHERE s.runId = ?1 AND s.clueId = ?2 AND s.playerId = Player.id)
+       WHERE runId = ?1
+         AND id IN (SELECT s.playerId FROM Submission s WHERE s.runId = ?1 AND s.clueId = ?2 AND s.scoreDelta != 0)
+         AND ${onlyIf}`
+    )
+    .bind(runId, clueId);
+}
+
 /**
  * Applies scores for the active clue and moves JUDGING → RESULT.
  * Stakes: regular clue = clue value; Daily Double / Final Jeopardy = the
@@ -347,24 +398,6 @@ export async function finalizeClue(db: D1Database, runId: number): Promise<void>
     throw new GameError(`${unjudged} answer${unjudged === 1 ? "" : "s"} still need${unjudged === 1 ? "s" : ""} a verdict`);
   }
 
-  // Stake per submission, evaluated inside the batch against the CURRENT rows.
-  // Wager clues stake the player's wager (missing = 0); regular clues the value.
-  const wagered = isWagerClue(clue);
-  const stake = wagered
-    ? `COALESCE((SELECT w.amount FROM Wager w
-                 WHERE w.runId = Submission.runId AND w.clueId = Submission.clueId AND w.playerId = Submission.playerId), 0)`
-    : "?3";
-  const stakeBinds = wagered ? [runId, clue.id] : [runId, clue.id, clue.value ?? 0];
-  // One winner per clue: a Correct answer scores 0 when another Correct answer was
-  // submitted earlier (ties: the lower row id). Evaluated, like the stakes, on the
-  // verdicts as they stand inside the batch. The rule can't change mid-clue (setQuizRule).
-  const beaten = oneWinner(clue.rules, clue.round === "FINAL_JEOPARDY")
-    ? `EXISTS (SELECT 1 FROM Submission e
-               WHERE e.runId = Submission.runId AND e.clueId = Submission.clueId
-                 AND e.verdict = 'CORRECT' AND e.status != 'SKIPPED'
-                 AND (e.submittedAt < Submission.submittedAt OR (e.submittedAt = Submission.submittedAt AND e.id < Submission.id)))`
-    : "0";
-
   const statements = [
     // Guard: clueId is NULL (→ NOT NULL violation, whole batch rolls back) unless
     // the run is still JUDGING this clue AND every non-skipped answer has a verdict.
@@ -381,25 +414,8 @@ export async function finalizeClue(db: D1Database, runId: number): Promise<void>
     db.prepare("UPDATE GameRun SET phase = 'RESULT' WHERE id = ? AND phase = 'JUDGING'").bind(runId),
     // Scores come from the verdicts as they are INSIDE this transaction — never
     // from an earlier read a concurrent judge call could have made stale.
-    db
-      .prepare(
-        `UPDATE Submission SET scoreDelta = CASE
-           WHEN status = 'SKIPPED' THEN 0
-           WHEN verdict = 'CORRECT' AND ${beaten} THEN 0
-           WHEN verdict = 'CORRECT' THEN ${stake}
-           WHEN verdict = 'INCORRECT' THEN -(${stake})
-           ELSE 0 END
-         WHERE runId = ?1 AND clueId = ?2`
-      )
-      .bind(...stakeBinds),
-    db
-      .prepare(
-        `UPDATE Player SET score = score + (
-           SELECT s.scoreDelta FROM Submission s WHERE s.runId = ?1 AND s.clueId = ?2 AND s.playerId = Player.id)
-         WHERE runId = ?1
-           AND id IN (SELECT s.playerId FROM Submission s WHERE s.runId = ?1 AND s.clueId = ?2 AND s.scoreDelta != 0)`
-      )
-      .bind(runId, clue.id),
+    scoreAnswers(db, runId, clue),
+    addDeltasToScores(db, runId, clue.id, "+"),
   ];
   try {
     await db.batch(statements);
@@ -413,6 +429,39 @@ export async function finalizeClue(db: D1Database, runId: number): Promise<void>
       );
     }
     throw err;
+  }
+}
+
+/**
+ * Corrects one verdict after scores were applied, while the clue's result is still
+ * showing, and re-scores the whole clue (under the one-winner rule another player's
+ * points can change too). One atomic batch: take the clue's old points back out,
+ * change the verdict, score again, add the new points. Working in deltas keeps
+ * manual score adjustments. Every statement carries the same condition, and nothing
+ * can change it between statements of a batch, so they all apply or none does.
+ */
+export async function fixVerdict(db: D1Database, runId: number, submissionId: number, verdict: JudgeVerdict): Promise<void> {
+  assertVerdict(verdict, ["CORRECT", "INCORRECT", "NO_SCORE"]);
+  const run = await requireActiveRun(db, runId);
+  if (run.phase !== FIX_VERDICT_PHASE || !run.activeClueId) throw new GameError(refusal("fix a verdict", run.phase));
+  const clue = await getClue(db, run.activeClueId);
+  if (!clue) throw new GameError("Active clue not found");
+  const [, change] = await db.batch([
+    addDeltasToScores(db, runId, clue.id, "-", STILL_RESULT_SQL),
+    db
+      .prepare(
+        `UPDATE Submission SET verdict = ?3
+         WHERE id = ?4 AND runId = ?1 AND clueId = ?2 AND status != 'SKIPPED' AND ${STILL_RESULT_SQL}`
+      )
+      .bind(runId, clue.id, verdict, submissionId),
+    scoreAnswers(db, runId, clue, STILL_RESULT_SQL),
+    addDeltasToScores(db, runId, clue.id, "+", STILL_RESULT_SQL),
+  ]);
+  if (!change.meta.changes) {
+    const phase = (await getRun(db, runId))?.phase;
+    throw new GameError(
+      phase === FIX_VERDICT_PHASE ? "That answer can't be re-judged on this clue" : refusal("fix a verdict", phase)
+    );
   }
 }
 

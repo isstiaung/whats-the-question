@@ -782,6 +782,82 @@ async function main() {
     .first<{ scores: number; deltas: number }>();
   check("one winner: scores equal the audit trail", winAudit?.scores === winAudit?.deltas, winAudit);
   await game.endGame(db, winRun);
+
+  // ---------- fixing a verdict on the result screen ----------
+  const fixRun = await game.startRun(db, "harry-potter", "fix a verdict");
+  const [fay, gus, hal] = [await game.joinRun(db, "Fay"), await game.joinRun(db, "Gus"), await game.joinRun(db, "Hal")];
+  const fixScores = async () => [await score(fay.playerId), await score(gus.playerId), await score(hal.playerId)];
+  const same = (a: number[], b: number[]) => a.every((n, i) => n === b[i]);
+  const f1 = await r1Clue(false, 0);
+  await game.selectClue(db, fixRun, f1.id);
+  await game.submitAnswer(db, fixRun, fay.playerId, f1.id, "first");
+  await game.submitAnswer(db, fixRun, gus.playerId, f1.id, "second");
+  await game.skipClue(db, fixRun, hal.playerId, f1.id);
+  await db.prepare("UPDATE Submission SET submittedAt = CASE playerId WHEN ? THEN 1000 ELSE 2000 END WHERE runId = ?").bind(fay.playerId, fixRun).run();
+  await game.lockSubmissions(db, fixRun);
+  const [fayS, gusS, halS] = [await subOf(fay.playerId), await subOf(gus.playerId), await subOf(hal.playerId)];
+  await game.judgeSubmission(db, fixRun, fayS.id, "INCORRECT");
+  await game.judgeSubmission(db, fixRun, gusS.id, "CORRECT");
+  await expectGameError("fix refused while still judging", () => game.fixVerdict(db, fixRun, fayS.id, "CORRECT"));
+  check("…and applied nothing", same(await fixScores(), [0, 0, 0]), await fixScores());
+  await game.finalizeClue(db, fixRun);
+  const V = f1.value;
+  check("before the fix: Fay −, Gus +", same(await fixScores(), [-V, V, 0]), await fixScores());
+  await game.adjustScore(db, fixRun, gus.playerId, 50);
+  await game.fixVerdict(db, fixRun, fayS.id, "CORRECT");
+  check("fix: the earliest right answer takes the clue, the later one drops to $0, adjustments kept", same(await fixScores(), [V, 50, 0]), await fixScores());
+  check("fix: the reveal follows", (await subOf(gus.playerId)).beatenBy === "Fay" && (await subOf(gus.playerId)).scoreDelta === 0);
+  check("fix: Fay's phone shows Correct", (await pollPlay(db, fay.playerId)).me?.submission?.verdict === "CORRECT");
+  await game.fixVerdict(db, fixRun, fayS.id, "CORRECT");
+  check("fixing to the same verdict changes nothing", same(await fixScores(), [V, 50, 0]), await fixScores());
+  await Promise.all([game.fixVerdict(db, fixRun, fayS.id, "NO_SCORE"), game.fixVerdict(db, fixRun, gusS.id, "INCORRECT")]);
+  check("two hosts fixing at once both land, scored once", same(await fixScores(), [0, 50 - V, 0]), await fixScores());
+  await expectGameError("a player's skip can't be fixed", () => game.fixVerdict(db, fixRun, halS.id, "CORRECT"));
+  await expectGameError("CLEAR isn't a fix", () => game.fixVerdict(db, fixRun, fayS.id, "CLEAR" as never));
+  check("refused fixes changed nothing", same(await fixScores(), [0, 50 - V, 0]), await fixScores());
+  await game.returnToBoard(db, fixRun);
+  await expectGameError("fix refused once back on the board", () => game.fixVerdict(db, fixRun, fayS.id, "CORRECT"));
+
+  // A wager clue re-scores by wager; an answer from an earlier clue is out of reach.
+  const f2 = await r1Clue(true);
+  await game.selectClue(db, fixRun, f2.id);
+  await game.submitWager(db, fixRun, fay.playerId, f2.id, 300);
+  await game.revealQuestion(db, fixRun);
+  await game.submitAnswer(db, fixRun, fay.playerId, f2.id, "wagered");
+  await game.lockSubmissions(db, fixRun);
+  await game.judgeRemaining(db, fixRun, "INCORRECT");
+  await game.finalizeClue(db, fixRun);
+  const fayLost = await score(fay.playerId);
+  await game.fixVerdict(db, fixRun, (await subOf(fay.playerId)).id, "CORRECT");
+  check("fix on a wager clue: −wager becomes +wager", fayLost === -300 && (await score(fay.playerId)) === 300, fayLost);
+  await expectGameError("an earlier clue's answer can't be fixed", () => game.fixVerdict(db, fixRun, gusS.id, "CORRECT"));
+  check("…and nothing moved", same(await fixScores(), [300, 50 - V, 0]), await fixScores());
+  await game.returnToBoard(db, fixRun);
+
+  // The final round pays everyone who is right, after a fix too.
+  await game.adjustScore(db, fixRun, gus.playerId, 2000);
+  await game.advanceRound(db, fixRun, true);
+  await game.advanceRound(db, fixRun, true);
+  await game.startFinalJeopardy(db, fixRun);
+  const f3 = (await game.getRun(db, fixRun))!.activeClueId!;
+  await game.submitWager(db, fixRun, fay.playerId, f3, 100);
+  await game.submitWager(db, fixRun, gus.playerId, f3, 200);
+  await game.revealQuestion(db, fixRun);
+  await game.submitAnswer(db, fixRun, fay.playerId, f3, "right");
+  await game.submitAnswer(db, fixRun, gus.playerId, f3, "right too");
+  await game.lockSubmissions(db, fixRun);
+  await game.judgeSubmission(db, fixRun, (await subOf(fay.playerId)).id, "CORRECT");
+  await game.judgeRemaining(db, fixRun, "INCORRECT");
+  const beforeFinal = await fixScores();
+  await game.finalizeClue(db, fixRun);
+  await game.fixVerdict(db, fixRun, (await subOf(gus.playerId)).id, "CORRECT");
+  check("final round fix: both win their wagers", same(await fixScores(), [beforeFinal[0] + 100, beforeFinal[1] + 200, 0]), await fixScores());
+  const fixAudit = await db
+    .prepare("SELECT (SELECT SUM(score) FROM Player WHERE runId = ?1) AS scores, (SELECT SUM(scoreDelta) FROM Submission WHERE runId = ?1) AS deltas")
+    .bind(fixRun)
+    .first<{ scores: number; deltas: number }>();
+  check("fixes: scores equal the audit trail plus manual adjustments", fixAudit?.scores === (fixAudit?.deltas ?? 0) + 2050, fixAudit);
+  await game.endGame(db, fixRun);
   await game.exitToLobby(db);
 
   // ---------- auth: post-sign-in redirects stay on this site ----------
