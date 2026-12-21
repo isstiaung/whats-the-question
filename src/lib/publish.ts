@@ -42,6 +42,9 @@ const esc = (v: string | number | null): string => {
   return `'${String(v).replace(/'/g, "''")}'`;
 };
 
+/** Base64 characters per statement, safely under D1's 100KB statement limit. */
+const PICTURE_PIECE = 80_000;
+
 export async function exportQuizSql(db: D1Database, quizId: string): Promise<string> {
   const quiz = await db.prepare("SELECT * FROM Quiz WHERE id = ?").bind(quizId).first<QuizRowFull>();
   if (!quiz) throw new GameError("Quiz not found");
@@ -82,6 +85,21 @@ export async function exportQuizSql(db: D1Database, quizId: string): Promise<str
       `INSERT INTO Clue (id, categoryId, question, answer, value, isDailyDouble, ord) VALUES (` +
         `${esc(cl.id)}, ${esc(cl.categoryId)}, ${esc(cl.question)}, ${esc(cl.answer)}, ${esc(cl.value)}, ${cl.isDailyDouble ? 1 : 0}, ${cl.ord});`
     );
+  }
+  const pictures = await db
+    .prepare(
+      `SELECT i.* FROM ClueImage i JOIN Clue cl ON cl.id = i.clueId JOIN Category c ON c.id = cl.categoryId WHERE c.quizId = ?`
+    )
+    .bind(quizId)
+    .all<{ clueId: string; mime: string; size: number; data: string; updatedAt: number }>();
+  for (const p of pictures.results) {
+    // D1 refuses a statement over 100KB, so a picture goes over in pieces.
+    lines.push(
+      `INSERT INTO ClueImage (clueId, mime, size, data, updatedAt) VALUES (${esc(p.clueId)}, ${esc(p.mime)}, ${p.size}, '', ${p.updatedAt});`
+    );
+    for (let at = 0; at < p.data.length; at += PICTURE_PIECE) {
+      lines.push(`UPDATE ClueImage SET data = data || ${esc(p.data.slice(at, at + PICTURE_PIECE))} WHERE clueId = ${esc(p.clueId)};`);
+    }
   }
   return lines.join("\n") + "\n";
 }

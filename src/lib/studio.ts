@@ -9,6 +9,8 @@ export type StudioClue = {
   value: number | null;
   isDailyDouble: boolean;
   ord: number;
+  /** When the clue's picture was uploaded; null without one. */
+  imageAt: number | null;
 };
 
 export type StudioCategory = {
@@ -72,7 +74,8 @@ export async function getStudioQuiz(db: D1Database, quizId: string): Promise<Stu
     db.prepare("SELECT id, name, description, round, ord FROM Category WHERE quizId = ? ORDER BY round, ord").bind(quizId),
     db
       .prepare(
-        `SELECT cl.id, cl.categoryId, cl.question, cl.answer, cl.value, cl.isDailyDouble, cl.ord
+        `SELECT cl.id, cl.categoryId, cl.question, cl.answer, cl.value, cl.isDailyDouble, cl.ord,
+                (SELECT i.updatedAt FROM ClueImage i WHERE i.clueId = cl.id) AS imageAt
          FROM Clue cl JOIN Category c ON c.id = cl.categoryId WHERE c.quizId = ? ORDER BY cl.categoryId, cl.ord`
       )
       .bind(quizId),
@@ -84,7 +87,7 @@ export async function getStudioQuiz(db: D1Database, quizId: string): Promise<Stu
   const cluesByCat = new Map<string, StudioClue[]>();
   for (const raw of cluesRes.results as (Omit<StudioClue, "isDailyDouble"> & { categoryId: string; isDailyDouble: number })[]) {
     const list = cluesByCat.get(raw.categoryId) ?? [];
-    list.push({ id: raw.id, question: raw.question, answer: raw.answer, value: raw.value, isDailyDouble: !!raw.isDailyDouble, ord: raw.ord });
+    list.push({ id: raw.id, question: raw.question, answer: raw.answer, value: raw.value, isDailyDouble: !!raw.isDailyDouble, ord: raw.ord, imageAt: raw.imageAt });
     cluesByCat.set(raw.categoryId, list);
   }
   const categories = (catsRes.results as Omit<StudioCategory, "clues">[]).map((c) => ({

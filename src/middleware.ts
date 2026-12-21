@@ -9,8 +9,8 @@ const IS_DEV = process.env.NODE_ENV === "development";
 // called from, so a page path here also admits its actions — which re-check
 // roles themselves (src/lib/server-auth.ts).
 const ALLOWED: Record<Exclude<Role, "host">, { home: string; paths: Set<string> }> = {
-  player: { home: "/play", paths: new Set(["/play", "/api/poll/play", "/recap"]) },
-  screen: { home: "/board", paths: new Set(["/board", "/api/poll/board"]) },
+  player: { home: "/play", paths: new Set(["/play", "/api/poll/play", "/recap", "/api/clue-image"]) },
+  screen: { home: "/board", paths: new Set(["/board", "/api/poll/board", "/api/clue-image"]) },
 };
 
 export async function middleware(request: NextRequest) {

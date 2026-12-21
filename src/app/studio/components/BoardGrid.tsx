@@ -90,6 +90,7 @@ function ClueCell({ clue, accent, onClick }: { clue: StudioClue; accent: string;
         <span className="font-display text-base leading-none" style={{ color: accent }}>
           {clue.value != null ? `$${clue.value}` : "—"}
         </span>
+        {clue.imageAt !== null && <span title="Has a picture">🖼️</span>}
         {clue.isDailyDouble && (
           <span className="rounded bg-[var(--jq-accent)] px-1 text-[10px] font-black text-black">DD</span>
         )}

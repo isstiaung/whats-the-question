@@ -2,6 +2,7 @@
 // calls exactly ONE of these, keeping request counts and CPU inside Workers
 // free-tier limits. All reads for a payload go out in a single D1 batch.
 import { resolveRules, resolveTheme } from "./theme";
+import { clueImageUrl } from "./clue-image";
 import { parseHighlights } from "./recap";
 import { beatenBy, oneWinner, timeLeftMs } from "./scoring";
 import { getFollowedRunId, type RunRow } from "./game";
@@ -40,6 +41,7 @@ type ClueJoinRow = {
   value: number | null;
   isDailyDouble: number;
   round: string;
+  imageAt: number | null;
 };
 
 const toRunPublic = (run: RunRow): RunPublic => ({
@@ -91,6 +93,7 @@ function shapeClue(clue: ClueJoinRow, phase: string, redact: boolean, rules: Qui
     // With Daily Doubles disabled the clue IS a regular clue — every view keys off this flag.
     isDailyDouble: !!clue.isDailyDouble && rules.dailyDoubles,
     isFinal: clue.round === "FINAL_JEOPARDY",
+    imageUrl: questionVisible ? clueImageUrl(clue.id, clue.imageAt) : null,
   };
 }
 
@@ -159,7 +162,8 @@ async function buildShared(db: D1Database) {
     db
       .prepare(
         `SELECT cl.id, cl.categoryId, cl.question, cl.answer, cl.value, cl.isDailyDouble,
-                c.name AS categoryName, c.round AS round
+                c.name AS categoryName, c.round AS round,
+                (SELECT i.updatedAt FROM ClueImage i WHERE i.clueId = cl.id) AS imageAt
          FROM Clue cl JOIN Category c ON c.id = cl.categoryId WHERE cl.id = ?`
       )
       .bind(run.activeClueId ?? "__none__"),
@@ -390,7 +394,8 @@ export async function pollPlay(
         db
           .prepare(
             `SELECT cl.id, cl.categoryId, cl.question, cl.answer, cl.value, cl.isDailyDouble,
-                    c.name AS categoryName, c.round AS round
+                    c.name AS categoryName, c.round AS round,
+                (SELECT i.updatedAt FROM ClueImage i WHERE i.clueId = cl.id) AS imageAt
              FROM Clue cl JOIN Category c ON c.id = cl.categoryId WHERE cl.id = ?`
           )
           .bind(run.activeClueId),

@@ -45,6 +45,8 @@ round.
   clues stay hidden from the host too, unless they ask to see them.
 - A screen that loses its connection says **Reconnecting…** and catches up by
   itself. An answer that didn't send stays on the phone, ready to try again.
+- **Picture clues:** add a picture to any clue in the Studio. It appears with the
+  question on the TV and phones.
 - Every game is saved with its final scores, and any quiz can be replayed.
 - Afterwards: highlights on the podium, a **recap** of every clue and answer (on
   phones too), and an all-time **leaderboard** by name.

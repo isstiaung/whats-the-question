@@ -7,6 +7,7 @@ import { roundLabel } from "@/lib/settings";
 import { useBoardData } from "@/hooks/useBoardData";
 import { Countdown } from "@/components/Countdown";
 import { Highlights } from "@/components/Highlights";
+import { ClueImage } from "@/components/ClueImage";
 import { ConnectionBadge } from "@/components/ConnectionBadge";
 import { JoinQr, TVBoardGrid } from "@/components/board";
 import type { ActiveCluePublic, Highlight, PlayerPublic, ResultRow } from "@/lib/types";
@@ -237,7 +238,7 @@ function WageringView({
 function ClueHeader({ activeClue }: { activeClue: ActiveCluePublic }) {
   const { terms } = useSettings();
   return (
-    <div className="mb-6 text-center">
+    <div className="mb-6 shrink-0 text-center">
       <span className="text-xl text-[var(--jq-accent)] uppercase tracking-wide">
         {activeClue.categoryName}
       </span>
@@ -266,15 +267,18 @@ function QuestionView({
   receivedAt: number;
 }) {
   return (
-    <div className="flex-1 flex flex-col items-center justify-center p-12">
+    <div className={`flex-1 min-h-0 flex flex-col items-center justify-center ${activeClue.imageUrl ? "p-6" : "p-12"}`}>
       <ClueHeader activeClue={activeClue} />
-      <h2 className="text-5xl font-bold text-white text-center leading-relaxed max-w-5xl">
+      <ClueImage url={activeClue.imageUrl} className="mb-6 min-h-0 max-h-[45vh] shrink" />
+      <h2
+        className={`shrink-0 font-bold text-white text-center max-w-5xl ${activeClue.imageUrl ? "text-4xl leading-snug" : "text-5xl leading-relaxed"}`}
+      >
         {activeClue.question}
       </h2>
       {timeLeftMs !== null && (
-        <Countdown timeLeftMs={timeLeftMs} receivedAt={receivedAt} className="mt-10 font-display text-6xl" />
+        <Countdown timeLeftMs={timeLeftMs} receivedAt={receivedAt} className={`shrink-0 font-display ${activeClue.imageUrl ? "mt-4 text-5xl" : "mt-10 text-6xl"}`} />
       )}
-      <p className="text-lg text-white/40 mt-10">
+      <p className={`shrink-0 text-lg text-white/40 ${activeClue.imageUrl ? "mt-3" : "mt-10"}`}>
         {answeredCount === 1 ? "1 answer in" : `${answeredCount} answers in`}
       </p>
     </div>
@@ -283,12 +287,13 @@ function QuestionView({
 
 function JudgingView({ activeClue }: { activeClue: ActiveCluePublic }) {
   return (
-    <div className="flex-1 flex flex-col items-center justify-center p-12">
+    <div className={`flex-1 min-h-0 flex flex-col items-center justify-center ${activeClue.imageUrl ? "p-6" : "p-12"}`}>
       <ClueHeader activeClue={activeClue} />
-      <h2 className="text-4xl font-bold text-white text-center leading-relaxed max-w-5xl mb-10">
+      <ClueImage url={activeClue.imageUrl} className="mb-6 min-h-0 max-h-[45vh] shrink" />
+      <h2 className="shrink-0 text-4xl font-bold text-white text-center leading-relaxed max-w-5xl mb-10">
         {activeClue.question}
       </h2>
-      <div className="flex items-center gap-3">
+      <div className="flex shrink-0 items-center gap-3">
         <div className="h-3 w-3 rounded-full bg-[var(--jq-accent)] animate-pulse" />
         <p className="text-2xl text-[var(--jq-accent)]">Judging…</p>
       </div>
@@ -307,6 +312,7 @@ function ResultBoardView({
 }) {
   return (
     <div className="flex-1 flex flex-col items-center justify-center p-12 min-h-0 overflow-y-auto">
+      <ClueImage url={activeClue?.imageUrl ?? null} className="mb-6 max-h-[25vh]" />
       {activeClue?.question && (
         <p className="text-2xl text-white/70 text-center max-w-4xl leading-relaxed mb-8">
           {activeClue.question}

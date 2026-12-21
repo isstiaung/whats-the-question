@@ -118,6 +118,7 @@ export default function PlayPage() {
           playerId={actingId}
           clueId={activeClue.id}
           question={activeClue.question ?? ""}
+          imageUrl={activeClue.imageUrl}
           categoryName={activeClue.categoryName}
           value={activeClue.value}
           isDailyDouble={activeClue.isDailyDouble}

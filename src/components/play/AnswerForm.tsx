@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { skipClue, submitAnswer } from "@/app/play/actions";
+import { ClueImage } from "@/components/ClueImage";
 import { Countdown } from "@/components/Countdown";
 import { sendAction } from "@/lib/client-net";
 import {
@@ -20,6 +21,7 @@ type AnswerFormProps = {
   playerId: number;
   clueId: string;
   question: string;
+  imageUrl: string | null;
   categoryName: string;
   /** Face value for regular clues (null for Final Jeopardy). */
   value: number | null;
@@ -41,6 +43,7 @@ export function AnswerForm({
   playerId,
   clueId,
   question,
+  imageUrl,
   categoryName,
   value,
   isDailyDouble,
@@ -124,6 +127,7 @@ export function AnswerForm({
   const questionCard = (
     <div className="rounded-xl bg-[var(--jq-round)] border border-white/15 p-5 mb-6 shadow-[0_12px_32px_rgba(0,0,0,0.45)]">
       <p className="font-clue text-white text-lg leading-relaxed text-center">{question}</p>
+      <ClueImage url={imageUrl} className="mt-4 max-h-64" />
     </div>
   );
 
