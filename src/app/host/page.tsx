@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useHostData } from "@/hooks/useHostData";
+import { useWakeLock } from "@/hooks/useWakeLock";
 import { useAudioPlayback } from "@/hooks/useAudioPlayback";
 import { ConnectionBadge } from "@/components/ConnectionBadge";
 import { useThemeVars } from "@/providers/SettingsProvider";
@@ -53,6 +54,8 @@ export default function HostPage() {
 
   // Theme music (if the host uploaded one in Settings) while players are answering.
   useAudioPlayback(isQuestionPhase);
+  // Hosting from a phone: don't let it fall asleep between clues.
+  useWakeLock(!!run && !isGameOver);
 
   const cssVars = useThemeVars(quiz ? theme : null);
 
@@ -78,7 +81,8 @@ export default function HostPage() {
           </div>
         </div>
       ) : run ? (
-        <div className="flex h-screen flex-col">
+        // A phone scrolls the page as one column; from md up the panels scroll on their own.
+        <div className="flex min-h-dvh flex-col md:h-screen">
           <GameHeader
             title={theme.title}
             label={run.label}
@@ -90,8 +94,8 @@ export default function HostPage() {
             joinOverlay={data.joinOverlay}
           />
 
-          <div className="flex min-h-0 flex-1">
-            <main className="min-w-0 flex-1 overflow-y-auto p-6">
+          <div className="flex flex-1 flex-col md:min-h-0 md:flex-row">
+            <main className="min-w-0 flex-1 p-3 md:overflow-y-auto md:p-6">
               {isGameOver ? (
                 <div className="mx-auto max-w-5xl space-y-10">
                   <GameOverPanel players={players} theme={theme} highlights={data.highlights} />
@@ -158,7 +162,7 @@ export default function HostPage() {
             </main>
 
             {!isGameOver && (
-              <aside className="w-72 shrink-0 overflow-y-auto border-l border-line bg-panel p-4">
+              <aside className="shrink-0 border-t border-line bg-panel p-4 md:w-72 md:overflow-y-auto md:border-l md:border-t-0">
                 <Scoreboard runId={run.id} players={players} activeClueValue={activeClue?.value ?? null} />
               </aside>
             )}

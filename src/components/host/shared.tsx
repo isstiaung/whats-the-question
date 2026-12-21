@@ -13,6 +13,10 @@ import type { ActionResult, ActiveCluePublic, JudgeVerdict } from "@/lib/types";
 /** The host's view of the active clue — the answer stays null until submissions are locked. */
 export type HostClue = ActiveCluePublic & { answer: string | null };
 
+/** Holds a phase's main button: pinned to the bottom of a phone, in the flow on bigger screens. */
+export const ACTION_BAR =
+  "sticky bottom-0 z-10 -mx-3 flex flex-col items-center gap-2 border-t border-line bg-stage px-3 py-3 md:static md:mx-0 md:border-0 md:bg-transparent md:p-0";
+
 export const MEDALS = ["🥇", "🥈", "🥉"];
 
 /**

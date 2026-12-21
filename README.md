@@ -39,6 +39,7 @@ round.
   You still decide when to lock the answers.
 - Called one wrong? **Fix** on the result screen changes the verdict and
   re-scores that clue, before you go back to the board.
+- **Host from your phone** or a laptop: the control room fits both.
 - The host can play too: until answers are locked, the host screen shows who
   has answered but not what, and never the correct answer. The hidden wager
   clues stay hidden from the host too, unless they ask to see them.
