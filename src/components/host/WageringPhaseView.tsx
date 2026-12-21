@@ -2,7 +2,7 @@
 
 import { useSettings } from "@/providers/SettingsProvider";
 import { revealQuestion } from "@/app/host/actions";
-import { AnswerBox, ErrorText, fmtMoney, useHostAction, type HostClue } from "./shared";
+import { ACTION_BAR, AnswerBox, ErrorText, fmtMoney, useHostAction, type HostClue } from "./shared";
 
 type WageringPhaseViewProps = {
   runId: number;
@@ -60,7 +60,7 @@ export function WageringPhaseView({ runId, activeClue, wagerCount, playerCount }
         <AnswerBox answer={activeClue.answer} />
       </div>
 
-      <div className="flex flex-col items-center gap-2">
+      <div className={ACTION_BAR}>
         <button
           type="button"
           onClick={() => reveal.exec(() => revealQuestion(runId))}

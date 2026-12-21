@@ -49,7 +49,7 @@ export function Scoreboard({ runId, players, activeClueValue }: ScoreboardProps)
             value={customRaw}
             onChange={(e) => setCustomRaw(e.target.value)}
             placeholder={String(activeClueValue ?? 200)}
-            className="w-full min-w-0 rounded border border-line bg-stage px-2 py-1 text-sm text-white placeholder:text-slate-500 focus:border-[var(--jq-accent)] focus:outline-none"
+            className="w-full min-w-0 rounded border border-line bg-stage px-2 py-1 text-base text-white md:text-sm placeholder:text-slate-500 focus:border-[var(--jq-accent)] focus:outline-none"
           />
           {custom !== null && (
             <button
@@ -108,7 +108,7 @@ function PlayerRow({
           type="button"
           onClick={() => adjust.exec(() => adjustScore(runId, player.id, -step))}
           disabled={adjust.isPending}
-          className="flex-1 rounded bg-red-700 px-1 py-1 text-xs font-bold text-white transition-colors hover:bg-red-600 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-400 disabled:opacity-50"
+          className="flex-1 rounded bg-red-700 px-1 py-2 text-xs font-bold md:py-1 text-white transition-colors hover:bg-red-600 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-red-400 disabled:opacity-50"
         >
           −${step.toLocaleString()}
         </button>
@@ -116,7 +116,7 @@ function PlayerRow({
           type="button"
           onClick={() => adjust.exec(() => adjustScore(runId, player.id, step))}
           disabled={adjust.isPending}
-          className="flex-1 rounded bg-green-700 px-1 py-1 text-xs font-bold text-white transition-colors hover:bg-green-600 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-green-400 disabled:opacity-50"
+          className="flex-1 rounded bg-green-700 px-1 py-2 text-xs font-bold md:py-1 text-white transition-colors hover:bg-green-600 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-green-400 disabled:opacity-50"
         >
           +${step.toLocaleString()}
         </button>
