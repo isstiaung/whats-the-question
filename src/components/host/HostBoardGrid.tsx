@@ -89,7 +89,41 @@ export function HostBoardGrid({
 
   return (
     <div className="mx-auto max-w-6xl">
-      <div className="grid gap-2" style={gridCols}>
+      {/* A phone can't fit six columns: one row of values per category instead. */}
+      <ul className="space-y-2 md:hidden">
+        {categories.map((category) => (
+          <li key={category.id} className={`${headerBg} rounded-lg p-2`}>
+            <button
+              type="button"
+              onClick={() => setModalCategory({ name: category.name, description: category.description })}
+              title="Show category description"
+              className="mb-1.5 block w-full text-left text-sm font-bold text-white"
+            >
+              {category.name}
+            </button>
+            <div className="grid grid-cols-5 gap-1.5">
+              {category.clues.map((cell) => (
+                <button
+                  key={cell.id}
+                  type="button"
+                  onClick={() => select.exec(() => selectClue(runId, cell.id))}
+                  disabled={cell.isPlayed || select.isPending}
+                  className={`relative rounded py-3 text-sm font-bold ${
+                    cell.isPlayed ? "bg-black/30 text-slate-500 line-through" : `${tileBg} text-[var(--jq-accent)]`
+                  }`}
+                >
+                  {cell.value != null ? fmtMoney(cell.value) : "?"}
+                  {showWagerClues && cell.isDailyDouble && (
+                    <span className="absolute right-0.5 top-0.5 font-mono text-[9px]">DD</span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      <div className="hidden gap-2 md:grid" style={gridCols}>
         {categories.map((category) => (
           <button
             key={category.id}

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import type { HostSubmission } from "@/lib/types";
 import { endGame, fixVerdict, returnToBoard } from "@/app/host/actions";
-import { AnswerBox, Chip, ClueMeta, ErrorText, fmtDelta, useHostAction, VERDICTS, type HostClue } from "./shared";
+import { ACTION_BAR, AnswerBox, Chip, ClueMeta, ErrorText, fmtDelta, useHostAction, VERDICTS, type HostClue } from "./shared";
 
 type ResultPhaseViewProps = {
   runId: number;
@@ -52,7 +52,7 @@ export function ResultPhaseView({ runId, activeClue, revealAnswer, submissions: 
         )}
       </div>
 
-      <div className="flex flex-col items-center gap-2">
+      <div className={ACTION_BAR}>
         <button
           type="button"
           onClick={() => next.exec(() => (isFinal ? endGame(runId) : returnToBoard(runId)))}

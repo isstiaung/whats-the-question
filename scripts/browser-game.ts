@@ -11,7 +11,7 @@ import type { BoardPayload, HostPayload } from "../src/lib/types";
 const PORT = Number(process.env.BROWSER_TEST_PORT ?? 3417);
 const ORIGIN = `http://localhost:${PORT}`;
 const SHOTS = ".wrangler/browser/failure";
-const STEP_MS = 20_000; // the first visit to a page compiles it
+const STEP_MS = 45_000; // only ever reached on a failure: a first visit compiles the page, and the machine may be busy
 
 /** `next dev` with its own database and sign-in; nothing from .env decides who may host. */
 function startServer(): { server: ChildProcess; output: () => string } {
@@ -115,9 +115,10 @@ async function play(browser: Browser, output: () => string) {
 
   begin("wager clues are unmarked until the host asks");
   await press(host, "Show where"); // the board has rendered once this exists
-  await host.getByText("DD", { exact: true }).first().waitFor();
+  const marks = host.getByText("DD", { exact: true }).filter({ visible: true }); // the phone layout has its own, hidden
+  await marks.first().waitFor();
   await press(host, "Hide where");
-  expect("no wager clue marked on the host's grid", (await host.getByText("DD", { exact: true }).count()) === 0);
+  expect("no wager clue marked on the host's grid", (await marks.count()) === 0);
 
   /** Clicks the first unplayed clue of the wanted kind on the host's grid. */
   const pick = async (wager: boolean) => {
@@ -188,7 +189,12 @@ async function play(browser: Browser, output: () => string) {
   await expectScores(0, value);
   await press(host, "Back to Board");
 
-  begin("a wager clue takes wagers and hides its question");
+  begin("a wager clue takes wagers and hides its question (hosted from a phone)");
+  await host.setViewportSize(phone);
+  const fits = async (what: string) =>
+    expect(`${what} fits a phone's width`, await host.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await host.getByRole("button", { name: "One winner per clue" }).waitFor();
+  await fits("the host board");
   await pick(true);
   const wager = async (page: Page, amount: number) => {
     await page.getByLabel("Your wager").fill(String(amount));
@@ -203,12 +209,15 @@ async function play(browser: Browser, output: () => string) {
   await answer(maya, "Maya's wager answer");
   await press(host, "Lock answers & judge");
   // Theo wagered but never answered: still judged, and the wager is lost.
+  await host.getByText("No answer (wagered").waitFor();
+  await fits("the judges' table");
   await host.getByRole("button", { name: /✓ Correct/ }).first().click();
   await host.getByRole("button", { name: /✓ Correct/, pressed: true }).waitFor();
   await host.getByRole("button", { name: /✗ Incorrect/ }).nth(1).click();
   await press(host, "Apply Scores");
   await press(host, "Back to Board");
   await expectScores(300, value - 100);
+  await host.setViewportSize({ width: 1280, height: 900 });
 
   begin("rejoining in capitals moves the player to the new phone");
   const { page: maya2 } = await join("maya-2", "MAYA");

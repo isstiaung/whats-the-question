@@ -35,10 +35,10 @@ export function GameHeader({ title, label, activeRound, phase, runId, isGameOver
   const { terms } = useSettings();
 
   return (
-    <header className="shrink-0 border-b border-line bg-panel px-5 py-3">
+    <header className="shrink-0 border-b border-line bg-panel px-3 py-2 md:px-5 md:py-3">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
         <div className="min-w-0">
-          <h1 className="truncate font-display text-2xl tracking-wide text-[var(--jq-accent)]">{title}</h1>
+          <h1 className="truncate font-display text-xl tracking-wide md:text-2xl text-[var(--jq-accent)]">{title}</h1>
           <p className="font-mono text-[11px] uppercase tracking-[0.25em] text-slate-400">
             Control room
             {label && (

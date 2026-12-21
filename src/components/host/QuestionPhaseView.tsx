@@ -3,7 +3,7 @@
 import type { HostSubmission } from "@/lib/types";
 import { Countdown } from "@/components/Countdown";
 import { lockSubmissions } from "@/app/host/actions";
-import { AnswerBox, Chip, ClueMeta, ErrorText, fmtTime, useHostAction, type HostClue } from "./shared";
+import { ACTION_BAR, AnswerBox, Chip, ClueMeta, ErrorText, fmtTime, useHostAction, type HostClue } from "./shared";
 
 type QuestionPhaseViewProps = {
   runId: number;
@@ -73,7 +73,7 @@ export function QuestionPhaseView({
         )}
       </div>
 
-      <div className="flex flex-col items-center gap-2">
+      <div className={ACTION_BAR}>
         <button
           type="button"
           onClick={() => lock.exec(() => lockSubmissions(runId))}
