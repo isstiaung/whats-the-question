@@ -1,14 +1,11 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { connectionOf, fetchPoll } from "@/lib/client-net";
 import { POLL_MS, type HostPayload } from "@/lib/types";
 import { DEFAULT_RULES, DEFAULT_THEME } from "@/lib/theme";
 
-async function fetchHost(): Promise<HostPayload> {
-  const res = await fetch("/api/poll/host");
-  if (!res.ok) throw new Error(`Host poll failed: ${res.status}`);
-  return res.json();
-}
+const fetchHost = () => fetchPoll<HostPayload>("/api/poll/host");
 
 /** Single poll for the host control panel. */
 export function useHostData() {
@@ -51,6 +48,7 @@ export function useHostData() {
     isFinalRound: activeRound === "FINAL_JEOPARDY",
     isGameOver: activeRound === "GAME_OVER" || run?.status === "COMPLETED",
     isLoading: query.isLoading,
+    connection: connectionOf(query),
     refetch: query.refetch,
   };
 }

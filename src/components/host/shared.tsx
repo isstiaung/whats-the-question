@@ -7,6 +7,7 @@ import { useSettings } from "@/providers/SettingsProvider";
 
 import { useCallback, useEffect, useState, useTransition, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { sendAction } from "@/lib/client-net";
 import type { ActionResult, ActiveCluePublic } from "@/lib/types";
 
 /** The host's view of the active clue — the answer stays null until submissions are locked. */
@@ -29,16 +30,12 @@ export function useHostAction() {
     (action: () => Promise<ActionResult>) => {
       setError(null);
       startTransition(async () => {
-        try {
-          const result = await action();
-          if (!result.ok) {
-            setError(result.error);
-            return;
-          }
-          await queryClient.invalidateQueries({ queryKey: ["poll", "host"] });
-        } catch (err) {
-          setError(err instanceof Error ? err.message : "Something went wrong");
+        const result = await sendAction(action);
+        if (!result.ok) {
+          setError(result.error);
+          return;
         }
+        await queryClient.invalidateQueries({ queryKey: ["poll", "host"] });
       });
     },
     [queryClient]
