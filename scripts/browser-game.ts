@@ -235,6 +235,18 @@ async function play(browser: Browser, output: () => string) {
   await press(host, "End Game 🎉"); // not the header's "End game"
   await sees(tv, "Game Over!");
   await expectScores(600, value - 100);
+  await sees(tv, "Biggest wager won");
+
+  begin("the recap, for a phone and for the host");
+  await maya2.getByRole("link", { name: "See every clue and answer" }).click();
+  await sees(maya2, rightAnswer);
+  await sees(maya2, "Maya's final answer");
+  await tv.goto("/recap");
+  await tv.waitForURL("**/board"); // the TV's role stops at the board
+  await host.goto("/leaderboard");
+  await host.getByRole("cell", { name: "Maya", exact: true }).waitFor();
+  await host.goto("/recap");
+  await sees(host, "Theo's answer");
 
   begin("no screen crashed along the way");
   expect(`no page errors (got ${crashes.join("; ")})`, crashes.length === 0);

@@ -2,6 +2,7 @@
 // calls exactly ONE of these, keeping request counts and CPU inside Workers
 // free-tier limits. All reads for a payload go out in a single D1 batch.
 import { resolveRules, resolveTheme } from "./theme";
+import { parseHighlights } from "./recap";
 import { beatenBy, oneWinner, timeLeftMs } from "./scoring";
 import { getFollowedRunId, type RunRow } from "./game";
 import type {
@@ -65,7 +66,7 @@ const toQuizPublic = (quiz: QuizRow): QuizPublic => ({
 async function getFollowedRunWithQuiz(db: D1Database): Promise<{ run: RunRow; quiz: QuizRow } | null> {
   const row = await db
     .prepare(
-      `SELECT r.id, r.quizId, r.label, r.status, r.activeRound, r.phase, r.activeClueId, r.createdAt, r.endedAt, r.questionOpenedAt,
+      `SELECT r.id, r.quizId, r.label, r.status, r.activeRound, r.phase, r.activeClueId, r.createdAt, r.endedAt, r.questionOpenedAt, r.highlights,
               q.title AS q_title, q.description AS q_description, q.status AS q_status, q.theme AS q_theme, q.rules AS q_rules
        FROM GameRun r JOIN Quiz q ON q.id = r.quizId
        WHERE r.id = (SELECT activeRunId FROM AppState WHERE id = 1)`
@@ -134,6 +135,7 @@ const EMPTY_BOARD: BoardPayload = {
   joinCode: null,
   joinOverlay: false,
   timeLeftMs: null,
+  highlights: null,
 };
 
 async function buildShared(db: D1Database) {
@@ -228,6 +230,7 @@ export async function pollBoard(db: D1Database): Promise<BoardPayload> {
     joinCode,
     joinOverlay,
     timeLeftMs: timeLeftMs(run, rules, Date.now()),
+    highlights: parseHighlights(run.highlights),
   };
 }
 
@@ -303,6 +306,7 @@ export async function pollHost(db: D1Database): Promise<HostPayload> {
     joinCode,
     joinOverlay,
     timeLeftMs: timeLeftMs(run, rules, Date.now()),
+    highlights: parseHighlights(run.highlights),
     // A playing host must not read other players' answers while still answering.
     submissions: answerVisible ? submissions : submissions.map((s) => ({ ...s, answerText: null })),
     wagerCount,
@@ -351,7 +355,7 @@ export async function pollPlay(
 
   const row = await db
     .prepare(
-      `SELECT r.id, r.quizId, r.label, r.status, r.activeRound, r.phase, r.activeClueId, r.createdAt, r.endedAt, r.questionOpenedAt,
+      `SELECT r.id, r.quizId, r.label, r.status, r.activeRound, r.phase, r.activeClueId, r.createdAt, r.endedAt, r.questionOpenedAt, r.highlights,
               q.title AS q_title, q.description AS q_description, q.status AS q_status, q.theme AS q_theme, q.rules AS q_rules
        FROM GameRun r JOIN Quiz q ON q.id = r.quizId WHERE r.id = ?`
     )
