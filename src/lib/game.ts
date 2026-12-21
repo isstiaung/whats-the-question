@@ -10,6 +10,7 @@ import { ANSWER_SECONDS, resolveRules } from "./theme";
 import { matchesAnswer, oneWinner } from "./scoring";
 import { newDeviceNonce } from "./auth";
 import { rotateJoinCode } from "./auth-store";
+import { computeHighlights } from "./recap";
 import { getSettings } from "./settings-store";
 import {
   FIX_VERDICT_PHASE,
@@ -37,6 +38,8 @@ export type RunRow = {
   endedAt: number | null;
   /** When phones could start answering the current question (the countdown runs from here). */
   questionOpenedAt: number | null;
+  /** JSON, set when the game ends (parseHighlights). */
+  highlights: string | null;
 };
 
 export type ClueRow = {
@@ -194,6 +197,9 @@ export async function endGame(db: D1Database, runId: number): Promise<void> {
     .bind(now(), runId)
     .run();
   if (!res.meta.changes) throw new GameError("Game already ended");
+  // After the flip nothing can change the answers any more.
+  const highlights = await computeHighlights(db, runId);
+  await db.prepare("UPDATE GameRun SET highlights = ? WHERE id = ?").bind(JSON.stringify(highlights), runId).run();
 }
 
 /** Stop following any run (host returns to lobby; TV/phones show idle). */

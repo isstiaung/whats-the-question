@@ -12,6 +12,7 @@ import { exportQuizSql } from "../src/lib/publish";
 import { resolveRules } from "../src/lib/theme";
 import { PHASE_EDGES, PHASES, phaseRefusal, playScreen, type PhaseAction } from "../src/lib/machines";
 import { matchesAnswer } from "../src/lib/scoring";
+import { getLeaderboard, getRecap, highlightsFrom, latestFinishedRunId } from "../src/lib/recap";
 import { moveQuiz } from "../src/lib/quiz-lifecycle";
 import { DEFAULT_SETTINGS, MUSIC_MAX_BYTES, resolveSettings } from "../src/lib/settings";
 import { deleteThemeMusic, getSettings, getThemeMusic, putThemeMusic, saveSettings } from "../src/lib/settings-store";
@@ -917,6 +918,52 @@ async function main() {
   check("no countdown while judging", (await pollBoard(db)).timeLeftMs === null);
   await game.endGame(db, timeRun);
   await game.setAnswerSeconds(db, "harry-potter", 0);
+
+  // ---------- highlights, recap, leaderboard ----------
+  const hl = highlightsFrom([
+    { playerName: "A", verdict: "INCORRECT", scoreDelta: -400, wager: null },
+    { playerName: "B", verdict: "CORRECT", scoreDelta: 400, wager: null },
+    { playerName: "A", verdict: "CORRECT", scoreDelta: 900, wager: 900 },
+    { playerName: "B", verdict: "INCORRECT", scoreDelta: -1000, wager: 1000 },
+    { playerName: "C", verdict: "INCORRECT", scoreDelta: -200, wager: null },
+  ]);
+  check(
+    "highlights: tie on right answers, only a won wager counts, comeback from the lowest point",
+    JSON.stringify(hl) ===
+      JSON.stringify([
+        { kind: "MOST_RIGHT", value: 1, names: ["A", "B"] },
+        { kind: "BIGGEST_WAGER", value: 900, names: ["A"] },
+        { kind: "COMEBACK", value: 900, names: ["A"] },
+      ]),
+    hl
+  );
+  check("highlights: none when nobody scored", highlightsFrom([{ playerName: "A", verdict: "INCORRECT", scoreDelta: -5, wager: 5 }]).length === 0);
+
+  const standings = async (name: string) => (await getLeaderboard(db)).find((r) => r.name === name);
+  const recapRun = await game.startRun(db, "harry-potter", "recap");
+  const [lea, moe] = [await game.joinRun(db, "Lea"), await game.joinRun(db, "Moe")];
+  const c1 = await r1Clue(false, 0);
+  await game.selectClue(db, recapRun, c1.id);
+  await game.submitAnswer(db, recapRun, lea.playerId, c1.id, (await game.getClue(db, c1.id))!.answer);
+  await game.submitAnswer(db, recapRun, moe.playerId, c1.id, "nope");
+  await game.lockSubmissions(db, recapRun);
+  await game.judgeRemaining(db, recapRun, "INCORRECT");
+  await game.finalizeClue(db, recapRun);
+  await game.returnToBoard(db, recapRun);
+  check("no recap or highlights while the game is live", (await getRecap(db, recapRun)) === null && (await pollBoard(db)).highlights === null);
+  check("a live game isn't on the leaderboard", (await standings("Lea")) === undefined);
+  await game.endGame(db, recapRun);
+  const podium = (await pollBoard(db)).highlights;
+  check("the podium gets the highlights", podium?.length === 1 && podium[0].kind === "MOST_RIGHT" && podium[0].names[0] === "Lea", podium);
+  const recap = await getRecap(db, recapRun);
+  check("recap: only the played clue, with its answer and who got it", recap?.clues.length === 1 && !!recap.clues[0].answer && recap.clues[0].answers.length === 2 && recap.clues[0].answers[0].verdict === "CORRECT", recap?.clues);
+  check("a host's plain recap is the game on screen", (await latestFinishedRunId(db)) === recapRun);
+  const again = await game.startRun(db, "harry-potter", "recap 2");
+  await game.joinRun(db, "LEA");
+  await game.endGame(db, again);
+  check("leaderboard: a game with no clues played doesn't count", (await standings("Lea"))?.games === 1 && (await standings("LEA")) === undefined);
+  check("leaderboard: win, total and best", (await standings("Lea"))?.wins === 1 && (await standings("Lea"))?.total === c1.value && (await standings("Moe"))?.wins === 0, await getLeaderboard(db));
+  check("a recap survives without clues", (await getRecap(db, again))?.clues.length === 0);
   await game.exitToLobby(db);
 
   // ---------- auth: post-sign-in redirects stay on this site ----------

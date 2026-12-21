@@ -6,9 +6,10 @@ import { useSettings, useThemeVars } from "@/providers/SettingsProvider";
 import { roundLabel } from "@/lib/settings";
 import { useBoardData } from "@/hooks/useBoardData";
 import { Countdown } from "@/components/Countdown";
+import { Highlights } from "@/components/Highlights";
 import { ConnectionBadge } from "@/components/ConnectionBadge";
 import { JoinQr, TVBoardGrid } from "@/components/board";
-import type { ActiveCluePublic, PlayerPublic, ResultRow } from "@/lib/types";
+import type { ActiveCluePublic, Highlight, PlayerPublic, ResultRow } from "@/lib/types";
 
 function formatScore(n: number): string {
   return n < 0 ? `−$${Math.abs(n).toLocaleString()}` : `$${n.toLocaleString()}`;
@@ -99,7 +100,7 @@ export default function BoardPage() {
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-h-0">
         {isGameOver ? (
-          <PodiumView players={players} quizTitle={theme.title} />
+          <PodiumView players={players} quizTitle={theme.title} highlights={data?.highlights ?? []} />
         ) : isBoardPhase ? (
           isFinalRound ? (
             <FinalSplashView categoryName={activeClue?.categoryName ?? null} />
@@ -358,7 +359,15 @@ function ResultBoardView({
   );
 }
 
-function PodiumView({ players, quizTitle }: { players: PlayerPublic[]; quizTitle: string }) {
+function PodiumView({
+  players,
+  quizTitle,
+  highlights,
+}: {
+  players: PlayerPublic[];
+  quizTitle: string;
+  highlights: Highlight[];
+}) {
   const sorted = [...players].sort((a, b) => b.score - a.score);
 
   const medal = (index: number) =>
@@ -390,28 +399,35 @@ function PodiumView({ players, quizTitle }: { players: PlayerPublic[]; quizTitle
     <div className="flex-1 flex flex-col items-center justify-center p-8 overflow-y-auto">
       <p className="text-xl text-slate-400 uppercase tracking-widest mb-2">{quizTitle}</p>
       <h2 className="text-6xl font-bold text-[var(--jq-accent)] mb-12">Game Over!</h2>
-      <div className="space-y-4 w-full max-w-2xl">
-        {sorted.map((player, index) => {
-          const m = medal(index);
-          return (
-            <div
-              key={player.id}
-              className={`flex items-center justify-between px-8 py-4 rounded-lg ${m.box}`}
-            >
-              <div className="flex items-center gap-4">
-                <span className={`text-3xl font-bold w-16 ${m.rank}`}>{m.label}</span>
-                <span className="text-2xl font-semibold text-white">{player.name}</span>
-              </div>
-              <span
-                className={`text-3xl font-bold ${
-                  player.score >= 0 ? "text-emerald-400" : "text-red-400"
-                }`}
+      <div className="flex w-full items-center justify-center gap-12">
+        <div className="space-y-4 w-full max-w-2xl">
+          {sorted.map((player, index) => {
+            const m = medal(index);
+            return (
+              <div
+                key={player.id}
+                className={`flex items-center justify-between px-8 py-4 rounded-lg ${m.box}`}
               >
-                {formatScore(player.score)}
-              </span>
-            </div>
-          );
-        })}
+                <div className="flex items-center gap-4">
+                  <span className={`text-3xl font-bold w-16 ${m.rank}`}>{m.label}</span>
+                  <span className="text-2xl font-semibold text-white">{player.name}</span>
+                </div>
+                <span
+                  className={`text-3xl font-bold ${
+                    player.score >= 0 ? "text-emerald-400" : "text-red-400"
+                  }`}
+                >
+                  {formatScore(player.score)}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+        {highlights.length > 0 && (
+          <div className="w-full max-w-sm">
+            <Highlights highlights={highlights} large />
+          </div>
+        )}
       </div>
     </div>
   );

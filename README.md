@@ -45,6 +45,8 @@ round.
 - A screen that loses its connection says **Reconnecting…** and catches up by
   itself. An answer that didn't send stays on the phone, ready to try again.
 - Every game is saved with its final scores, and any quiz can be replayed.
+- Afterwards: highlights on the podium, a **recap** of every clue and answer (on
+  phones too), and an all-time **leaderboard** by name.
 
 The names of the rounds and wager clues are yours to choose in **Settings**.
 
