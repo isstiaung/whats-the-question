@@ -172,7 +172,8 @@ Room*) works in production:
 - **Look**: preset palettes or your own accent, board, background, panel and
   border colors. Changes preview live. Quizzes bring their own accent and board
   colors unless you turn on *Use these colors for every quiz*.
-- **Rules for new quizzes**: whether wager clues are on.
+- **Rules for new quizzes**: whether wager clues are on, one winner per clue, and
+  the answer countdown.
 - **Theme music**: upload a track (MP3/M4A/OGG/WAV/WebM, up to 1.4MB, about 90
   seconds) to loop on the host screen while players answer. Nothing ships with
   the app, so bring a track you have the rights to use.
