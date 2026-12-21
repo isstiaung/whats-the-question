@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useSettings } from "@/providers/SettingsProvider";
 import { useEffect, useState, useTransition } from "react";
 import { regenerateClue, updateClue } from "@/app/studio/actions";
+import { CluePicture } from "./CluePicture";
 import type { StudioCategory, StudioClue } from "@/lib/studio";
 import { roundLabel } from "@/lib/settings";
 
@@ -169,6 +170,8 @@ export function ClueDrawer({
               className="w-full rounded-lg border border-line bg-black/40 px-3 py-2 text-sm text-white focus:border-[var(--jq-accent)] focus:outline-none disabled:opacity-60"
             />
           </label>
+
+          <CluePicture clueId={clue.id} imageAt={clue.imageAt} />
 
           {!isFinal && (
             <label className="flex items-center gap-2 text-sm text-slate-300">

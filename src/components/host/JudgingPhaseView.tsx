@@ -2,6 +2,7 @@
 
 import type { HostSubmission, JudgeVerdict } from "@/lib/types";
 import { finalizeClue, judgeRemaining, judgeSubmission } from "@/app/host/actions";
+import { ClueImage } from "@/components/ClueImage";
 import { answerState } from "@/lib/machines";
 import { matchesAnswer } from "@/lib/scoring";
 import { ACTION_BAR, AnswerBox, Chip, ClueMeta, ErrorText, fmtTime, useHostAction, VERDICTS, type HostClue } from "./shared";
@@ -42,6 +43,7 @@ export function JudgingPhaseView({ runId, activeClue, submissions, oneWinner }: 
 
       <div className="rounded-xl border border-line bg-panel px-5 py-4 text-center">
         <p className="font-clue text-lg text-white">{activeClue.question}</p>
+        <ClueImage url={activeClue.imageUrl} className="mt-3 max-h-60" />
       </div>
 
       <AnswerBox answer={activeClue.answer} />

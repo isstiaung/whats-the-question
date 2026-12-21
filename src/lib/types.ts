@@ -90,6 +90,8 @@ export type ActiveCluePublic = {
   value: number | null;
   isDailyDouble: boolean;
   isFinal: boolean;
+  /** The clue's picture; hidden exactly when the question is. */
+  imageUrl: string | null;
 };
 
 export type ResultRow = {

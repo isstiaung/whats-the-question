@@ -24,6 +24,7 @@ function startServer(): { server: ChildProcess; output: () => string } {
       GOOGLE_CLIENT_ID: "",
       GOOGLE_CLIENT_SECRET: "",
       PLAYER_PASSWORD: "",
+      CLAUDE_BIN: "/usr/bin/false", // the Studio is opened, but nothing may ever be generated
       NEXT_TELEMETRY_DISABLED: "1",
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -113,6 +114,14 @@ async function play(browser: Browser, output: () => string) {
   await sees(tv, "Maya");
   await sees(tv, "Theo");
 
+  begin("a picture is added to a clue in the Studio");
+  const quizId = (await poll()).run!.quizId;
+  await host.goto(`/studio/${quizId}`);
+  await press(host, /^\$200\b/);
+  await host.getByLabel("Add a picture").setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: await tv.screenshot() });
+  await host.getByAltText("This clue's picture").waitFor();
+  await host.goto("/host");
+
   begin("wager clues are unmarked until the host asks");
   await press(host, "Show where"); // the board has rendered once this exists
   const marks = host.getByText("DD", { exact: true }).filter({ visible: true }); // the phone layout has its own, hidden
@@ -147,7 +156,16 @@ async function play(browser: Browser, output: () => string) {
   await host.getByLabel("Answer countdown").selectOption("60");
   await waitFor("the countdown rule", async () => (await poll()).quiz?.rules.answerSeconds === 60);
   const value = await pick(false);
-  for (const page of [tv, host, theo]) await page.getByRole("timer").waitFor();
+  for (const page of [tv, host, theo]) {
+    await page.getByRole("timer").waitFor();
+    const picture = page.getByAltText("Picture for this clue");
+    await picture.waitFor();
+    await waitFor("the picture to load", () => picture.evaluate((img) => (img as HTMLImageElement).naturalWidth > 0));
+  }
+  // The picture gives way: nothing on the TV may slide under the score bar.
+  const barTop = (await tv.getByTitle("Show the join QR full screen").boundingBox())!.y;
+  const lastLine = (await tv.getByText(/answers? in$/).boundingBox())!;
+  expect("the TV's question, picture and countdown all fit above the score bar", lastLine.y + lastLine.height <= barTop);
   await theo.getByLabel("Your answer").fill("Theo's answer");
   await theoContext.setOffline(true);
   await press(theo, "Lock it in");
