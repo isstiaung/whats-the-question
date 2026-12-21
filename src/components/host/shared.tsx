@@ -8,7 +8,7 @@ import { useSettings } from "@/providers/SettingsProvider";
 import { useCallback, useEffect, useState, useTransition, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { sendAction } from "@/lib/client-net";
-import type { ActionResult, ActiveCluePublic } from "@/lib/types";
+import type { ActionResult, ActiveCluePublic, JudgeVerdict } from "@/lib/types";
 
 /** The host's view of the active clue — the answer stays null until submissions are locked. */
 export type HostClue = ActiveCluePublic & { answer: string | null };
@@ -103,6 +103,28 @@ export function ConfirmButton({
     </button>
   );
 }
+
+/** The three verdict buttons, as judging and "Fix" on the result both show them. */
+export const VERDICTS: { verdict: JudgeVerdict; label: string; idle: string; active: string }[] = [
+  {
+    verdict: "CORRECT",
+    label: "✓ Correct",
+    idle: "border-green-700/60 text-green-300 hover:bg-green-900/40",
+    active: "border-green-500 bg-green-700 text-white",
+  },
+  {
+    verdict: "INCORRECT",
+    label: "✗ Incorrect",
+    idle: "border-red-700/60 text-red-300 hover:bg-red-900/40",
+    active: "border-red-500 bg-red-700 text-white",
+  },
+  {
+    verdict: "NO_SCORE",
+    label: "Skip",
+    idle: "border-line text-slate-300 hover:bg-white/10",
+    active: "border-slate-300 bg-slate-600 text-white",
+  },
+];
 
 const CHIP_TONES = {
   slate: "bg-white/5 text-slate-300 ring-1 ring-inset ring-line",

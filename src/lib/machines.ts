@@ -39,8 +39,11 @@ export const PLAYER_WRITE_PHASE = { wager: "WAGERING", answer: "QUESTION", skip:
   Phase
 >;
 
-/** Host verdicts can change only while judging (and only until finalizeClue). */
+/** Host verdicts are given while judging, until finalizeClue applies the scores. */
 export const JUDGE_PHASE: Phase = "JUDGING";
+
+/** After that, a verdict can only be corrected (fixVerdict, which re-scores the clue) while its result shows. */
+export const FIX_VERDICT_PHASE: Phase = "RESULT";
 
 const PHASE_LABEL: Record<Phase, string> = {
   BOARD: "on the board",
@@ -92,7 +95,9 @@ export function nextRound(round: RoundKey): RoundKey | null {
  *   (no row) → ANSWERED | SKIPPED          player, during QUESTION
  *   (no row) → NO_ANSWER                   lockSubmissions, for wagerers who never answered
  *   UNJUDGED ⇄ JUDGED                      host verdicts / CLEAR, during JUDGING
- *   JUDGED   → FINALIZED                   finalizeClue (scoreDelta set; terminal)
+ *   JUDGED   → FINALIZED                   finalizeClue (scoreDelta set)
+ *   FINALIZED → FINALIZED                  fixVerdict, during RESULT (verdict and scoreDelta replaced);
+ *                                          terminal once the clue leaves the screen
  * SKIPPED answers are never judged and score 0.
  */
 export type AnswerState = "SKIPPED" | "UNJUDGED" | "JUDGED" | "FINALIZED";

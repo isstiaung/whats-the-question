@@ -4,7 +4,7 @@ import { getDb, GameError } from "@/lib/db";
 import * as game from "@/lib/game";
 import { requireHost } from "@/lib/server-auth";
 import { rotateJoinCode } from "@/lib/auth-store";
-import type { ActionResult, RoundKey, Verdict } from "@/lib/types";
+import type { ActionResult, JudgeVerdict, RoundKey, Verdict } from "@/lib/types";
 
 async function wrap<T extends object>(fn: (db: D1Database) => Promise<T | void>): Promise<ActionResult<T>> {
   try {
@@ -62,6 +62,11 @@ export async function judgeRemaining(runId: number, verdict: "INCORRECT" | "NO_S
 
 export async function finalizeClue(runId: number): Promise<ActionResult> {
   return wrap((db) => game.finalizeClue(db, runId));
+}
+
+/** Corrects a verdict while the result is showing, and re-scores the clue. */
+export async function fixVerdict(runId: number, submissionId: number, verdict: JudgeVerdict): Promise<ActionResult> {
+  return wrap((db) => game.fixVerdict(db, runId, submissionId, verdict));
 }
 
 export async function returnToBoard(runId: number): Promise<ActionResult> {
