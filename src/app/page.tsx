@@ -23,6 +23,12 @@ const SEATS = [
     description: "Run the show",
   },
   {
+    href: "/leaderboard",
+    emoji: "🏆",
+    title: "Hall of Fame",
+    description: "Wins and totals from every game",
+  },
+  {
     href: "/settings",
     emoji: "🎨",
     title: "Dressing Room",

@@ -94,7 +94,7 @@ export default function HostPage() {
             <main className="min-w-0 flex-1 overflow-y-auto p-6">
               {isGameOver ? (
                 <div className="mx-auto max-w-5xl space-y-10">
-                  <GameOverPanel players={players} theme={theme} />
+                  <GameOverPanel players={players} theme={theme} highlights={data.highlights} />
                   {lobby && <HostLobby lobby={lobby} embedded />}
                 </div>
               ) : (

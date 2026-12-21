@@ -104,6 +104,9 @@ export type ResultRow = {
   beatenBy: string | null;
 };
 
+/** One of the game's best moments. Ties share it; value is a count or dollars. */
+export type Highlight = { kind: "MOST_RIGHT" | "BIGGEST_WAGER" | "COMEBACK"; names: string[]; value: number };
+
 export type BoardPayload = {
   run: RunPublic | null;
   quiz: QuizPublic | null;
@@ -119,6 +122,8 @@ export type BoardPayload = {
   results: ResultRow[] | null;
   /** Code phones scan/type to join (the TV shows it as a QR). Only while a game is live. */
   joinCode: string | null;
+  /** Podium highlights, once the game is over. */
+  highlights: Highlight[] | null;
   /** Host asked the TV to show the join QR full screen (BOARD phase only). */
   joinOverlay: boolean;
   /** Answer countdown at the moment of this poll (QUESTION phase, when the quiz has one). */
