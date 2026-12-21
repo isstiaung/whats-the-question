@@ -13,6 +13,8 @@ import { resolveRules } from "../src/lib/theme";
 import { PHASE_EDGES, PHASES, phaseRefusal, playScreen, type PhaseAction } from "../src/lib/machines";
 import { matchesAnswer } from "../src/lib/scoring";
 import { getLeaderboard, getRecap, highlightsFrom, latestFinishedRunId } from "../src/lib/recap";
+import { canSeeClueImage, deleteClueImage, getClueImage, putClueImage } from "../src/lib/clue-image";
+import { CLUE_IMAGE_MAX_BYTES } from "../src/lib/clue-image-limits";
 import { moveQuiz } from "../src/lib/quiz-lifecycle";
 import { DEFAULT_SETTINGS, MUSIC_MAX_BYTES, resolveSettings } from "../src/lib/settings";
 import { deleteThemeMusic, getSettings, getThemeMusic, putThemeMusic, saveSettings } from "../src/lib/settings-store";
@@ -965,6 +967,38 @@ async function main() {
   check("leaderboard: win, total and best", (await standings("Lea"))?.wins === 1 && (await standings("Lea"))?.total === c1.value && (await standings("Moe"))?.wins === 0, await getLeaderboard(db));
   check("a recap survives without clues", (await getRecap(db, again))?.clues.length === 0);
   await game.exitToLobby(db);
+
+  // ---------- picture clues ----------
+  const jpeg = new Uint8Array(CLUE_IMAGE_MAX_BYTES).map((_, i) => (i * 7) % 256);
+  jpeg.set([0xff, 0xd8, 0xff]);
+  const picRun = await game.startRun(db, "harry-potter", "pictures");
+  const pia = await game.joinRun(db, "Pia");
+  const picClue = await r1Clue(true); // a wager clue: the picture must wait for the reveal
+  await expectGameError("only real pictures are stored", () => putClueImage(db, picClue.id, new TextEncoder().encode("<svg onload=alert(1)>")));
+  await expectGameError("oversized picture refused", () => putClueImage(db, picClue.id, new Uint8Array([...jpeg, 0])));
+  await expectGameError("a picture needs a clue", () => putClueImage(db, "nope", jpeg));
+  await putClueImage(db, picClue.id, jpeg);
+  const phoneViewer = { isHost: false, runId: picRun };
+  const picUrls = async () => [(await pollBoard(db)).activeClue, (await pollHost(db)).activeClueFull, (await pollPlay(db, pia.playerId)).activeClue].map((c) => c?.imageUrl ?? null);
+  check("a picture can't be fetched before its clue is picked", !(await canSeeClueImage(db, picClue.id, phoneViewer)));
+  await game.selectClue(db, picRun, picClue.id);
+  check("no picture while wagering, for anyone", (await picUrls()).every((u) => u === null) && !(await canSeeClueImage(db, picClue.id, phoneViewer)));
+  await game.revealQuestion(db, picRun);
+  check("TV, host and phones get the picture with the question", (await picUrls()).every((u) => u?.startsWith("/api/clue-image?clue=")) && (await canSeeClueImage(db, picClue.id, phoneViewer)), await picUrls());
+  await game.lockSubmissions(db, picRun);
+  await game.finalizeClue(db, picRun);
+  await game.returnToBoard(db, picRun);
+  check("back on the board it's gone again", !(await canSeeClueImage(db, picClue.id, phoneViewer)));
+  await game.endGame(db, picRun);
+  check("a host can see it in any finished game's recap", await canSeeClueImage(db, picClue.id, { isHost: true, runId: null }));
+  check("the recap shows it, to this game's players only", !!(await getRecap(db, picRun))?.clues[0].imageUrl && (await canSeeClueImage(db, picClue.id, phoneViewer)) && !(await canSeeClueImage(db, picClue.id, { isHost: false, runId: null })));
+  const picSql = await exportQuizSql(db, "harry-potter");
+  check("published statements stay under D1's 100KB limit", picSql.split("\n").every((l) => l.length < 100_000));
+  await db.exec(picSql);
+  const republished = await getClueImage(db, picClue.id);
+  check("a published picture arrives byte for byte", republished?.mime === "image/jpeg" && republished.bytes.length === jpeg.length && republished.bytes.every((b, i) => b === jpeg[i]));
+  await deleteClueImage(db, picClue.id);
+  check("a removed picture is gone", (await getClueImage(db, picClue.id)) === null);
 
   // ---------- auth: post-sign-in redirects stay on this site ----------
   const offsite = ["//evil.example", "/\\evil.example", "/.//evil.example/x", "/%2e//evil.example", "/x/..//evil.example", "/./\\evil.example", "https://evil.example/", "javascript:alert(1)"];

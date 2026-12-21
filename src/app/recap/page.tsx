@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import Link from "next/link";
+import { ClueImage } from "@/components/ClueImage";
 import { Highlights } from "@/components/Highlights";
 import { PLAYER_COOKIE } from "@/lib/auth";
 import { resolvePlayer } from "@/lib/auth-store";
@@ -78,6 +79,7 @@ function ClueCard({ clue, round }: { clue: RecapClue; round: string }) {
         {clue.value !== null && ` · ${money(clue.value)}`}
       </p>
       <p className="font-clue mt-2 text-white">{clue.question}</p>
+      <ClueImage url={clue.imageUrl} className="my-3 max-h-64" />
       <p className="mt-1 font-bold text-green-400">{clue.answer}</p>
       {clue.answers.length > 0 && (
         <ul className="mt-3 space-y-1 border-t border-line pt-3 text-sm">
