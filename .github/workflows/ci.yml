@@ -21,3 +21,16 @@ jobs:
         run: npm run lint
       - name: End-to-end game test (local D1, no Cloudflare account needed)
         run: npm test
+
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: One game on the real screens (TV, host, two phones)
+        run: npm run test:browser

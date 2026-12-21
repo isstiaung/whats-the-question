@@ -23,6 +23,9 @@ Thanks for helping out. Bug reports, fixes and ideas are all welcome.
    npm test
    ```
 
+   CI also plays one short game in a real browser. If you changed a screen, run
+   it yourself with `npm run test:browser` (see the README's command table).
+
 4. If you change the game flow or scoring (`src/lib/game.ts`,
    `src/lib/queries.ts`), add checks for it in `scripts/e2e-game.ts`.
 5. In the PR, say what you changed, why, and how you tested it: which screens
