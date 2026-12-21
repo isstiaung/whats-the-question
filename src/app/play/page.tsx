@@ -48,6 +48,7 @@ export default function PlayPage() {
     payload,
     isLoading,
     connection,
+    receivedAt,
     refetch,
   } = usePlayerData();
 
@@ -125,6 +126,8 @@ export default function PlayPage() {
           hasSubmitted={hasSubmitted}
           hasSkipped={hasSkipped}
           submittedAnswer={currentSubmission?.answerText ?? null}
+          timeLeftMs={payload?.timeLeftMs ?? null}
+          receivedAt={receivedAt}
           onSaved={refetch}
         />
       );

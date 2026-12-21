@@ -6,8 +6,8 @@
 //     double-click or second tab can never apply scores twice
 //   - wagers live in the Wager table and are the stake for DD/Final clues
 import { GameError, isConstraintViolation, isUniqueViolation } from "./db";
-import { resolveRules } from "./theme";
-import { oneWinner } from "./scoring";
+import { ANSWER_SECONDS, resolveRules } from "./theme";
+import { matchesAnswer, oneWinner } from "./scoring";
 import { newDeviceNonce } from "./auth";
 import { rotateJoinCode } from "./auth-store";
 import { getSettings } from "./settings-store";
@@ -35,6 +35,8 @@ export type RunRow = {
   activeClueId: string | null;
   createdAt: number;
   endedAt: number | null;
+  /** When phones could start answering the current question (the countdown runs from here). */
+  questionOpenedAt: number | null;
 };
 
 export type ClueRow = {
@@ -116,6 +118,10 @@ async function transition<A extends PhaseAction>(
   if (extra.activeRound) {
     sets.push("activeRound = ?");
     binds.push(extra.activeRound);
+  }
+  if (to === "QUESTION") {
+    sets.push("questionOpenedAt = ?");
+    binds.push(now());
   }
   binds.push(runId, from);
   const res = await db
@@ -272,6 +278,33 @@ export async function lockSubmissions(db: D1Database, runId: number): Promise<vo
   if (!flip.meta.changes) {
     throw new GameError(phaseRefusal("lockSubmissions", (await getRun(db, runId))?.phase));
   }
+  await suggestVerdicts(db, runId, run.activeClueId);
+}
+
+/**
+ * Starts the judges' table with the plainly right answers marked Correct. Only a
+ * starting point: the host can change them, and scores apply only when the host says
+ * so. Never touches an answer the host already judged.
+ */
+async function suggestVerdicts(db: D1Database, runId: number, clueId: string): Promise<void> {
+  const clue = await getClue(db, clueId);
+  if (!clue) return;
+  const { results } = await db
+    .prepare("SELECT id, answerText FROM Submission WHERE runId = ? AND clueId = ? AND status = 'ANSWERED' AND verdict IS NULL")
+    .bind(runId, clueId)
+    .all<{ id: number; answerText: string | null }>();
+  const matches = results.filter((s) => matchesAnswer(s.answerText, clue.answer));
+  if (!matches.length) return;
+  await db.batch(
+    matches.map((s) =>
+      db
+        .prepare(
+          `UPDATE Submission SET verdict = 'CORRECT'
+           WHERE id = ?3 AND runId = ?1 AND clueId = ?2 AND verdict IS NULL AND scoreDelta IS NULL AND ${STILL_JUDGING_SQL}`
+        )
+        .bind(runId, clueId, s.id)
+    )
+  );
 }
 
 const VERDICTS: readonly Verdict[] = ["CORRECT", "INCORRECT", "NO_SCORE", "CLEAR"];
@@ -521,19 +554,22 @@ export async function advanceRound(db: D1Database, runId: number, force = false)
 }
 
 /**
- * Flips one of the quiz's rules (Daily Doubles on/off, one winner per clue). Refused
+ * Changes one of the quiz's rules (Daily Doubles, one winner per clue, countdown). Refused
  * while ANY active run of the quiz — on screen or paused in the lobby — has a clue
  * in flight, so how a clue scores (wagered or face value, one winner or several)
  * never changes between selectClue and finalizeClue. The check sits inside the
  * UPDATE, so it can't race a selectClue.
  */
-export async function setQuizRule(db: D1Database, quizId: string, rule: keyof QuizRules, enabled: boolean): Promise<void> {
-  if (typeof enabled !== "boolean" || (rule !== "dailyDoubles" && rule !== "firstCorrectWins")) {
-    throw new GameError("Invalid setting");
-  }
+export async function setQuizRule<R extends keyof QuizRules>(db: D1Database, quizId: string, rule: R, value: QuizRules[R]): Promise<void> {
+  // Server actions take arbitrary arguments at runtime — never trust the TS type.
+  const valid =
+    rule === "answerSeconds"
+      ? ANSWER_SECONDS.includes(value as number)
+      : (rule === "dailyDoubles" || rule === "firstCorrectWins") && typeof value === "boolean";
+  if (!valid) throw new GameError("Invalid setting");
   const quiz = await db.prepare("SELECT rules FROM Quiz WHERE id = ?").bind(quizId).first<{ rules: string }>();
   if (!quiz) throw new GameError("Quiz not found");
-  const rules: QuizRules = { ...resolveRules(quiz.rules), [rule]: enabled };
+  const rules: QuizRules = { ...resolveRules(quiz.rules), [rule]: value };
   const res = await db
     .prepare(
       `UPDATE Quiz SET rules = ?1, updatedAt = ?2 WHERE id = ?3
@@ -543,7 +579,7 @@ export async function setQuizRule(db: D1Database, quizId: string, rule: keyof Qu
     .run();
   if (!res.meta.changes) {
     const { terms } = await getSettings(db);
-    const name = rule === "dailyDoubles" ? `${terms.wagerClue} rule` : "one-winner rule";
+    const name = rule === "dailyDoubles" ? `${terms.wagerClue} rule` : rule === "answerSeconds" ? "countdown" : "one-winner rule";
     throw new GameError(`Finish the clue in progress (in this or a paused game) before changing the ${name}`);
   }
 }
@@ -556,6 +592,11 @@ export async function setDailyDoubles(db: D1Database, quizId: string, enabled: b
 /** Host toggle: one winner per clue (the first Correct answer) or every Correct answer scores. */
 export async function setFirstCorrectWins(db: D1Database, quizId: string, enabled: boolean): Promise<void> {
   await setQuizRule(db, quizId, "firstCorrectWins", enabled);
+}
+
+/** Host choice: a countdown while phones answer (0 = off). */
+export async function setAnswerSeconds(db: D1Database, quizId: string, seconds: number): Promise<void> {
+  await setQuizRule(db, quizId, "answerSeconds", seconds);
 }
 
 /** Host toggle: full-screen join QR on the TV (shown during BOARD; cleared when a clue is picked). */

@@ -162,9 +162,9 @@ export async function updateQuizMeta(
     // Rules change only through the guarded game helper (refused mid-clue), never
     // as client-supplied JSON.
     const stored = resolveRules(current.rules);
-    for (const rule of ["dailyDoubles", "firstCorrectWins"] as const) {
+    for (const rule of ["dailyDoubles", "firstCorrectWins", "answerSeconds"] as const) {
       const value = fields.rules?.[rule];
-      if (typeof value === "boolean" && value !== stored[rule]) await setQuizRule(db, quizId, rule, value);
+      if (value !== undefined && value !== stored[rule]) await setQuizRule(db, quizId, rule, value);
     }
     await db
       .prepare("UPDATE Quiz SET title = ?, description = ?, theme = ?, updatedAt = ? WHERE id = ?")

@@ -33,6 +33,10 @@ round.
 - The host judges every answer: **Correct** adds the clue's value,
   **Incorrect** subtracts it, **Skip** scores 0. After picking the winner(s),
   one click marks everyone left as Incorrect or Skip.
+- An answer that matches word for word starts out marked Correct, so you only
+  judge the rest.
+- Want some pressure? Turn on the **answer countdown** (20 seconds to 2 minutes).
+  You still decide when to lock the answers.
 - Called one wrong? **Fix** on the result screen changes the verdict and
   re-scores that clue, before you go back to the board.
 - The host can play too: until answers are locked, the host screen shows who

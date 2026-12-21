@@ -18,7 +18,18 @@ export const DEFAULT_THEME: QuizTheme = {
   ],
 };
 
-export const DEFAULT_RULES: QuizRules = { dailyDoubles: true, firstCorrectWins: true };
+export const DEFAULT_RULES: QuizRules = { dailyDoubles: true, firstCorrectWins: true, answerSeconds: 0 };
+
+/** The answer countdown's choices, in seconds (0 = off). */
+export const ANSWER_SECONDS: readonly number[] = [0, 20, 30, 45, 60, 90, 120];
+
+export function answerSecondsLabel(seconds: number): string {
+  return seconds === 0 ? "Off" : `${seconds} seconds`;
+}
+
+export function isAnswerSeconds(value: unknown): value is number {
+  return typeof value === "number" && ANSWER_SECONDS.includes(value);
+}
 
 export function resolveTheme(raw: string | null | undefined): QuizTheme {
   let parsed: Partial<QuizTheme> = {};
@@ -50,6 +61,7 @@ export function resolveRules(raw: string | null | undefined): QuizRules {
   return {
     dailyDoubles: typeof parsed.dailyDoubles === "boolean" ? parsed.dailyDoubles : DEFAULT_RULES.dailyDoubles,
     firstCorrectWins: typeof parsed.firstCorrectWins === "boolean" ? parsed.firstCorrectWins : DEFAULT_RULES.firstCorrectWins,
+    answerSeconds: isAnswerSeconds(parsed.answerSeconds) ? parsed.answerSeconds : DEFAULT_RULES.answerSeconds,
   };
 }
 

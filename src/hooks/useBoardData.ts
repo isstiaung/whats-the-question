@@ -46,6 +46,8 @@ export function useBoardData() {
     isGameOver: activeRound === "GAME_OVER" || run?.status === "COMPLETED",
     isLoading: query.isLoading,
     connection: connectionOf(query),
+    /** When the latest poll landed (the countdown runs from it). */
+    receivedAt: query.dataUpdatedAt,
     refetch: query.refetch,
   };
 }
