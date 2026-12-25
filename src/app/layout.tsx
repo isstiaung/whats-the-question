@@ -38,6 +38,9 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title: { default: appName, template: `%s · ${appName}` },
     description: "A quiz-show night for your living room: the board on the TV, answers on everyone's phones.",
+    // A private game night: strangers only ever reach the sign-in page, so keep it out of search.
+    // Don't also block crawlers in robots.txt: they have to load the page to see this.
+    robots: { index: false },
   };
 }
 

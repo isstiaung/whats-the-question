@@ -94,6 +94,7 @@ async function play(browser: Browser, output: () => string) {
   begin("the TV pairs with a one-time code");
   const { page: tv, context: tvContext } = await open("tv", { width: 1280, height: 720 });
   await tv.goto("/unlock");
+  expect("search engines are told not to list the site", (await tv.locator('meta[name="robots"]').getAttribute("content"))?.includes("noindex") === true);
   await tv.getByLabel("Code from the TV").fill(pairCode);
   await press(tv, "Let me in");
   await sees(tv, "Waiting for the host to start a game");
