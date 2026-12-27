@@ -1003,18 +1003,34 @@ async function main() {
   check("a removed picture is gone", (await getClueImage(db, picClue.id)) === null);
 
   // ---------- naming: the TV show's trademarks appear nowhere in the repo ----------
-  // Spelled in pieces so this file passes its own check. Two exceptions: the README's
-  // quoted non-affiliation notice, and the Worker and database names in wrangler.jsonc,
-  // which have to match the Cloudflare resources that already exist.
-  const banned = new RegExp(["jeo" + "pardy", "daily" + "[ _-]?" + "double"].join("|"), "i");
+  // Spelled in pieces so this file passes its own check. Exactly four lines may carry a
+  // name: the README's two-line non-affiliation notice, and the Worker and database
+  // names in wrangler.jsonc, which have to match Cloudflare resources that already exist.
+  const banned = new RegExp(["jeo" + "pardy", "daily" + "[\\s_.-]*" + "double"].join("|"), "i");
+  const allowedLine = (file: string, line: string) =>
+    (file === "README.md" && /^> .*(Not affiliated with|endorsed by)/.test(line)) ||
+    (file === "wrangler.jsonc" && /^\s*"(name|database_name)": "[a-z-]+",\s*$/.test(line));
+  let allowedLines = 0;
   const named = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" })
     .split("\0")
-    .filter((file) => file && !/\.(png|ico|jpe?g|webp)$/.test(file))
-    .flatMap((file) => readFileSync(file, "utf8").split("\n").map((line, i) => ({ file, line, at: `${file}:${i + 1}` })))
-    .filter(({ line }) => banned.test(line))
-    .filter(({ file, line }) => !(file === "README.md" && line.startsWith("> ")))
-    .filter(({ file, line }) => !(file === "wrangler.jsonc" && /^\s*"(name|database_name)":/.test(line)))
-    .map(({ at }) => at);
+    .filter(Boolean)
+    .flatMap((file) => {
+      const found = banned.test(file) ? [`${file} (file name)`] : [];
+      if (/\.(png|ico|jpe?g|webp)$/.test(file)) return found;
+      const lines = readFileSync(file, "utf8").split("\n");
+      lines.forEach((line, i) => {
+        if (banned.test(line)) {
+          if (allowedLine(file, line)) allowedLines++;
+          else found.push(`${file}:${i + 1}`);
+          return;
+        }
+        // A two-word name can wrap onto the next line, behind a comment marker.
+        const next = (lines[i + 1] ?? "").replace(/^\s*(\/\/|[*#>-])?\s*/, "");
+        if (!banned.test(next) && banned.test(`${line.trimEnd()} ${next}`)) found.push(`${file}:${i + 1} (wrapped)`);
+      });
+      return found;
+    });
+  if (allowedLines > 4) named.push(`${allowedLines} excepted lines, expected at most 4`);
   check("no file names the TV show or its round names", named.length === 0, named.slice(0, 10));
 
   // ---------- auth: post-sign-in redirects stay on this site ----------

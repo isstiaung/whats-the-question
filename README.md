@@ -78,7 +78,9 @@ phones can reach.
 
 ## Deploy to Cloudflare (free plan)
 
-1. `npx wrangler login`
+1. `npx wrangler login`, then give your copy its own names: change `name` (the
+   Worker) and `database_name` in `wrangler.jsonc` and commit that. The names
+   there belong to the maintainer's own deployment.
 2. On `main`, up to date with GitHub, run `npm run deploy`. It deploys only
    from `main` and builds the committed code in a clean checkout, because the
    build copies `.env` values into the Worker: your local `.env` never

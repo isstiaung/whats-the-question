@@ -1,5 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
+  // Deploying your own copy? Change this name and the database_name below
+  // first: both are the maintainer's existing Cloudflare resources.
   "name": "jeopardy-quiz",
   "main": ".open-next/worker.js",
   "compatibility_date": "2026-06-01",

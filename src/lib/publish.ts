@@ -7,7 +7,7 @@ import { GameError } from "./db";
 /**
  * Resolves the D1 database name for wrangler CLI calls. Precedence:
  * D1_DB_NAME env var, then wrangler.jsonc's d1_databases binding — so renaming
- * the database only requires touching wrangler.jsonc (and package.json scripts).
+ * the database only requires touching wrangler.jsonc.
  * Dev-machine-only code: it may read the filesystem.
  */
 async function resolveDbName(): Promise<string> {
