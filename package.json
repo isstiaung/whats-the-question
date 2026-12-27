@@ -41,5 +41,8 @@
     "typescript": "^5",
     "wrangler": "^4.110.0"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "overrides": {
+    "terser": "^5.51.3"
+  }
 }
