@@ -23,11 +23,11 @@ type AnswerFormProps = {
   question: string;
   imageUrl: string | null;
   categoryName: string;
-  /** Face value for regular clues (null for Final Round). */
+  /** Face value for regular clues (null for the final round). */
   value: number | null;
   isWagerClue: boolean;
   isFinal: boolean;
-  /** The player's saved wager for wager clue / Final Round clues. */
+  /** The player's saved wager, for wager clues and the final round. */
   currentWager: number | null;
   hasSubmitted: boolean;
   hasSkipped: boolean;

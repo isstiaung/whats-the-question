@@ -90,7 +90,7 @@ export async function getClue(db: D1Database, clueId: string): Promise<ClueRow |
   return { ...clue, rules: resolveRules(rulesJson) };
 }
 
-/** Wager stakes apply on wager clues (unless the quiz rules disable them) and every Final Round clue. */
+/** Wager stakes apply on wager clues (unless the quiz rules disable them) and every final-round clue. */
 export function isWagerClue(clue: Pick<ClueRow, "isWagerClue" | "round" | "rules">): boolean {
   return (!!clue.isWagerClue && clue.rules.wagerClues) || clue.round === "FINAL_ROUND";
 }
@@ -411,7 +411,7 @@ function addDeltasToScores(db: D1Database, runId: number, clueId: string, sign: 
 
 /**
  * Applies scores for the active clue and moves JUDGING → RESULT.
- * Stakes: regular clue = clue value; wager clue / Final Round = the
+ * Stakes: regular clue = clue value; wager clue / final round = the
  * player's wager (missing wager = 0). CORRECT = +stake, INCORRECT = −stake,
  * NO_SCORE / unjudged / player-skipped = 0.
  *

@@ -22,7 +22,7 @@ export type QuizTheme = {
   board1: string;
   /** Round 2 board/tile base color. Hex. */
   board2: string;
-  /** Final Round background color. Hex. */
+  /** Final round background color. Hex. */
   boardFinal: string;
   /** Sorted descending by `min`; first entry whose min <= score wins. */
   gameOverMessages: { min: number; message: string }[];

@@ -44,10 +44,12 @@ Thanks for helping out. Bug reports, fixes and ideas are all welcome.
   never see a verdict before it's final.
 - **Fail loudly.** Throw a `GameError` when an invariant breaks. No
   placeholder UI and no TODO comments.
-- **No trademarked names in anything users see.** The TV show's name and its names for rounds
-  and special clues never appear in UI text, page titles, sample quizzes or
-  generated titles. Use the configurable terms (`roundLabel`,
-  `terms.wagerClue`, `terms.finalRound`).
+- **No trademarked names anywhere.** The TV show this format comes from, and
+  its names for the rounds and wager clues, never appear in the repo: UI text,
+  code, comments, sample quizzes or generated titles. `npm test` checks every
+  file (the README notice and the two Cloudflare names in `wrangler.jsonc` are
+  the exceptions). Use the configurable terms (`roundLabel`, `terms.wagerClue`,
+  `terms.finalRound`).
 - **No copyrighted media** in the repo, theme music included.
 - **Comments explain why**, not what.
 

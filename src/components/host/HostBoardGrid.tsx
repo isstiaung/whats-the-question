@@ -42,7 +42,7 @@ export function HostBoardGrid({
   const { terms } = useSettings();
   const [modalCategory, setModalCategory] = useState<{ name: string; description: string | null } | null>(null);
 
-  // Final Round: no grid — show the category and let the host open wagering.
+  // Final round: no grid — show the category and let the host open wagering.
   // activeClue is null here; the answer becomes visible once WAGERING starts.
   if (activeRound === "FINAL_ROUND") {
     const finalCategory = categories[0] ?? null;

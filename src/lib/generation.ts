@@ -162,7 +162,7 @@ export function validateGeneratedQuiz(g: GeneratedQuiz): void {
 }
 
 export function fullQuizPrompt(userPrompt: string): string {
-  return `You are generating a complete TV-quiz-show-style quiz for a family game night.
+  return `You are generating a complete TV-quiz-show-style quiz for a family game night: a board of categories, each with clues of rising value.
 
 THEME / INSTRUCTIONS FROM THE QUIZ CREATOR:
 ${userPrompt}

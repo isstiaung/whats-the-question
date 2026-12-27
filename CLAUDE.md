@@ -1,6 +1,6 @@
 # Project: What's the Question? (multi-quiz, Cloudflare)
 
-A single-host, multi-client TV-quiz-show-style game with an AI quiz builder. Open source (MIT).
+A single-host, multi-client TV-quiz-show-style game (a board of categories and clue values) with an AI quiz builder. Open source (MIT).
 Rounds are `ROUND_ONE`, `ROUND_TWO`, `FINAL_ROUND`; a hidden wager clue is `isWagerClue` (quiz rule `wagerClues`). What players see for them comes from the host-configurable `terms` — see "Naming" below.
 Hosted on Cloudflare Workers (free plan) with D1; quizzes are generated locally via the `claude` CLI.
 This document is authoritative. Do not invent features not listed here.
@@ -34,7 +34,7 @@ This document is authoritative. Do not invent features not listed here.
 - **Player**: per-run (unique name within a run; same name rejoins, ignoring ASCII case — `joinRun` keeps the first spelling). `deviceNonce` (migration 0006): the phone currently holding the player — every join/rejoin sets a fresh one
 - **PlayedClue**: per-run played set (clues replay across runs)
 - **Submission**: per run+clue+player, status ANSWERED|SKIPPED|NO_ANSWER, `verdict` CORRECT|INCORRECT|NO_SCORE (null until judged; migration 0005 — the old `isCorrect` column stays only for pre-0005 code, nothing reads it), scoreDelta (the applied points — audit trail)
-- **Wager**: per run+clue+player — used for wager clues AND Final Round
+- **Wager**: per run+clue+player — used for wager clues AND the final round
 - **GenerationJob**: AI generation bookkeeping (FULL quiz or single CLUE)
 
 ## Auth (signed sessions, three roles)
@@ -64,7 +64,7 @@ This document is authoritative. Do not invent features not listed here.
 - `lockSubmissions` flips QUESTION → JUDGING and inserts the NO_ANSWER rows for wagerers in one batch
 - Player writes (answer, skip, wager) re-check the phase INSIDE the INSERT (`WHERE EXISTS … phase = ?`) — the JS-side phase check runs round trips earlier and the host may lock/reveal in between. Zero rows written = "too late", never a silent write into a later phase
 - Round transition is host-only; runs advance ROUND_ONE → ROUND_TWO → FINAL_ROUND → GAME_OVER
-- Final Round clues have no value — only wagers
+- Final-round clues have no value — only wagers
 - Everyone answers every clue. One winner per clue by default (`rules.firstCorrectWins`): only the earliest-submitted answer marked Correct scores; with the rule off, scoring is additive (several winners). The final round always pays everyone who is right
 
 ## Scoring rules
@@ -72,11 +72,11 @@ This document is authoritative. Do not invent features not listed here.
 - Fixing a verdict (`fixVerdict`, RESULT only): the host can correct a verdict while the clue's result is showing. One batch takes the clue's old deltas out of the scores, changes the verdict, re-scores with the same SQL as finalizeClue (`scoreAnswers`) and adds the new deltas; every statement is conditional on the run still showing that clue. Manual adjustments survive. Once back on the board (or the game has ended), the clue is final
 - One winner per clue (`rules.firstCorrectWins`, default TRUE; a per-quiz toggle on /host's board view, in the Studio and as a Settings default): a Correct answer scores 0 when another Correct answer on the clue was submitted earlier (`submittedAt`, ties broken by the lower Submission id). Incorrect still costs the stake. Applies to regular and wager clues, never the final round. finalizeClue evaluates it in SQL inside its batch, from the verdicts as they stand at commit time; the poll payloads carry `beatenBy` (the faster player's name) from the same order via `src/lib/scoring.ts` (pure, client-safe): host submissions from JUDGING, the board/host `results` and the play payload in RESULT only. The toggle goes through `setQuizRule`, refused like the wager clue rule while any active run of the quiz has a clue in flight
 - Regular clue: stake = the clue's value. There is no "penalize incorrect" rule any more (retired with migration 0005; `resolveRules`/`resolveSettings` drop it from stored JSON)
-- Wager clue & Final Round: stake is the player's wager (missing wager = 0)
+- Wager clue & final round: stake is the player's wager (missing wager = 0)
 - Suggested verdicts: `lockSubmissions` marks answers that match the correct one word for word (`matchesAnswer` in `src/lib/scoring.ts`: case, accents, punctuation and "what is" ignored) CORRECT right after the flip to JUDGING. Only a starting point: the host can change them, every other answer still needs a verdict, and nothing scores until finalize
 - Answer countdown (`rules.answerSeconds`, one of `ANSWER_SECONDS`, default 0 = off; same places and same mid-clue guard as the other rules): runs from `GameRun.questionOpenedAt` (migration 0007). Polls carry `timeLeftMs`, never an end time (device clocks are wrong); `Countdown` ticks between polls. It only informs: answers stay open until the host locks
-- `rules.wagerClues` (default TRUE): when false, wager clues play as REGULAR clues (no wagering, face value, skippable) — poll payloads report `isWagerClue: false` so no view renders wager-clue chrome. Host-toggleable from /host (board view) and /studio; the toggle is refused while ANY active run of the quiz — on screen or paused in the lobby — has a clue in flight (checked inside the UPDATE), so a clue's nature never changes between selectClue and finalizeClue. The studio's Theme & Rules save goes through the same guard. Final Round is unaffected
-- Wager bounds (server-enforced): wager clue max = max(score, round's top clue value); the final round max = max(0, score); min 0
+- `rules.wagerClues` (default TRUE): when false, wager clues play as REGULAR clues (no wagering, face value, skippable) — poll payloads report `isWagerClue: false` so no view renders wager-clue chrome. Host-toggleable from /host (board view) and /studio; the toggle is refused while ANY active run of the quiz — on screen or paused in the lobby — has a clue in flight (checked inside the UPDATE), so a clue's nature never changes between selectClue and finalizeClue. The studio's Theme & Rules save goes through the same guard. The final round is unaffected
+- Wager bounds (server-enforced): wager clue max = max(score, round's top clue value); final round max = max(0, score); min 0
 - At `lockSubmissions`, players who wagered but never answered get a NO_ANSWER submission the host must judge (their wager is at stake)
 - `scoreDelta` on each submission records exactly what was applied
 
@@ -100,7 +100,7 @@ Every machine is declared once, as data, in a pure client-safe module. To add a 
 ## Game flow (per run)
 - Normal: BOARD →selectClue→ QUESTION →lockSubmissions→ JUDGING →finalizeClue→ RESULT →returnToBoard→ BOARD
 - Wager clue: BOARD → WAGERING →revealQuestion→ QUESTION → … (everyone wagers individually — everyone-answers rules)
-- Final Round: BOARD →startFinalRound→ WAGERING → QUESTION → JUDGING → RESULT →endGame→ GAME_OVER (the final round goes through RESULT so the answer is revealed on the TV)
+- Final round: BOARD →startFinalRound→ WAGERING → QUESTION → JUDGING → RESULT →endGame→ GAME_OVER (the final round goes through RESULT so the answer is revealed on the TV)
 - `advanceRound` requires the round to be finished unless `force=true` ("end round early")
 - `endGame` marks the run COMPLETED but keeps screens on the final standings; `exitToLobby` detaches
 
@@ -119,7 +119,7 @@ Every machine is declared once, as data, in a pure client-safe module. To add a 
 - Runs `claude -p --output-format json` via `src/lib/generation.ts`; guarded by `NODE_ENV === "development"` — the deployed Worker cannot spawn processes
 - Full-quiz jobs are fire-and-forget promises tracked in GenerationJob; single-clue regeneration is synchronous
 - A dev-server restart kills in-flight jobs. `reapOrphanedGenerations` (run by the studio pages and the job poll) fails any RUNNING job this process isn't running (30s grace for jobs still starting) and returns its quiz to DRAFT so Retry works. Deleting a quiz kills its `claude` process first. A job writes its result only while its row is still RUNNING (guard statement in the result batch), so a reaped or superseded job can never overwrite a newer one. Known limit: two dev servers on one `.wrangler/state` each see the other's jobs as orphans — run one
-- Publishing from the dev machine exports the quiz as SQL and pushes it to remote D1 with `npx wrangler d1 execute <database> --remote`. The export UPSERTs the Quiz row and replaces its categories (clues and pictures cascade; pictures are re-sent in 80KB pieces, D1 caps a statement at 100KB) — never `DELETE FROM Quiz`: GameRun references played quizzes without a cascade, so a delete fails the push. The local status flips to PUBLISHED only after the push succeeds. Publishing overwrites the remote `rules` with the studio's (including a wager clue toggle the host changed in prod)
+- Publishing from the dev machine exports the quiz as SQL and pushes it to remote D1 with `npx wrangler d1 execute <database> --remote` (the name is read from `wrangler.jsonc`). The export UPSERTs the Quiz row and replaces its categories (clues and pictures cascade; pictures are re-sent in 80KB pieces, D1 caps a statement at 100KB) — never `DELETE FROM Quiz`: GameRun references played quizzes without a cascade, so a delete fails the push. The local status flips to PUBLISHED only after the push succeeds. Publishing overwrites the remote `rules` with the studio's (including a wager-clue toggle the host changed in prod)
 
 ## Development Commands
 - `npm run dev` — local dev (miniflare D1 in `.wrangler/state`; bindings via `initOpenNextCloudflareForDev`)
@@ -129,7 +129,7 @@ Every machine is declared once, as data, in a pure client-safe module. To add a 
 - `npm run test:browser` — one short game on the real screens (`scripts/browser-game.ts`, Playwright): TV, host and two phones against its own `next dev` (port 3417) and a throwaway D1 in `.wrangler/browser` (`LOCAL_D1_PATH`). Run it after changing a screen; rules belong in `npm test`. Next allows one `next dev` per folder, so stop yours first. Screenshots of a failed run land in `.wrangler/browser/failure`
 - `npm run preview` — OpenNext build + local Workers runtime
 - Deploys: the maintainer runs `npm run deploy` (`scripts/deploy.sh`) from `main` — it refuses any other branch, or a `main` that doesn't match `origin/main` (no deploy branch: what's live is always merged, pushed work). It builds HEAD in a clean git worktree, checks the bundle carries no `.env` values, then deploys with the short commit id as the Cloudflare version tag (never commit text: OpenNext runs wrangler through a shell). Never build a deploy next to a local `.env`: the OpenNext build copies every `.env*` value into the Worker bundle (`next-env.mjs`), and the Worker falls back to them for any key it has no secret for. `npm run deploy -- --build-only` builds and checks without deploying. Agents do not deploy
-- `wrangler.jsonc` deliberately has NO `database_id`: wrangler resolves the database by name (deploys inherit the existing binding or create the db on a fresh account; `d1` commands look it up via the API). Never add the id back — it would tie forks to one account. Local D1 is keyed by name too (`.wrangler/state/.../e7352547….sqlite`)
+- `wrangler.jsonc` deliberately has NO `database_id`: wrangler resolves the database by the name set there, and the npm scripts use its binding, `DB`, so no other file names it (deploys inherit the existing binding or create the db on a fresh account; `d1` commands look it up via the API). Never add the id back — it would tie forks to one account. Local D1 is keyed by name too (a file under `.wrangler/state`), so renaming the database starts a new, empty local one
 - Migrations are NOT applied by deploys. Every page reads `AppState.settings`, so run `npm run db:migrate:remote` BEFORE deploying code that needs a new migration
 - `seeds/0001_quizzes.sql` holds the three sample quizzes; it upserts quizzes (never `DELETE FROM Quiz`) so it's safe to re-run against a db with recorded games
 - `npm run cf-typegen` — regenerate `cloudflare-env.d.ts` after wrangler.jsonc changes
@@ -143,6 +143,6 @@ Every machine is declared once, as data, in a pure client-safe module. To add a 
 - Middleware matcher: exempt public files by exact name (`icon\.svg$`), never by extension pattern — a `.*\.svg` exemption also skips auth for page paths like `/studio/x.svg`
 
 ## Naming (trademarks)
-- The TV show's name, and its own names for its rounds and special clues, are trademarks. User-facing strings (UI, page titles, default theme strings, sample seeds, AI-generated titles) must never contain them — use the host-configurable `terms` from `useSettings()` / `getSettings()` (`roundLabel(terms, round)`, `terms.wagerClue`, `terms.finalRound`). Defaults: Round One / Round Two / Final Round / Double Down
-- Descriptive use in docs ("a TV-quiz-show-style game") is fine; the README carries the non-affiliation notice
+- The TV show this format comes from, and its own names for the rounds and the hidden wager clue, are trademarks. They appear NOWHERE in this repo: not in UI text, code, identifiers, comments, docs, sample seeds, AI prompts or file names. `npm test` fails if any tracked file contains them. Two exceptions: the README's two-line non-affiliation notice, and the Worker and database names in `wrangler.jsonc`, which must match the maintainer's existing Cloudflare resources
+- What players see comes from the host-configurable `terms` from `useSettings()` / `getSettings()` (`roundLabel(terms, round)`, `terms.wagerClue`, `terms.finalRound`). Defaults: Round One / Round Two / Final Round / Double Down
 - No copyrighted media in the repo (the show's music included): theme music is host-uploaded via Settings
