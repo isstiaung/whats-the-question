@@ -15,7 +15,7 @@ import type { JudgeVerdict, Phase, PlayPayload, QuizStatus, RoundKey, Submission
 /**
  * One clue's trip through a run, keyed by the action that takes each edge.
  * selectClue lands in WAGERING only when the clue takes wagers (an enabled
- * Wager clue); the final round always wagers first.
+ * wager clue); the final round always wagers first.
  */
 export const PHASE_EDGES = {
   selectClue: { from: "BOARD", to: ["WAGERING", "QUESTION"] },

@@ -1,9 +1,11 @@
 // End-to-end state-machine test against an ISOLATED local D1 (.wrangler/e2e),
 // so it never touches the dev database under .wrangler/state.
 // Run: npm test   (rebuilds .wrangler/e2e from migrations + seeds, then runs this)
-// Exercises: run lifecycle, everyone-answers scoring, wager-clue wagers,
+// Exercises: run lifecycle, everyone-answers scoring, wager clues,
 // no-answer wagerers, one winner per clue, race guards, batch atomicity, final
 // round, redaction.
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { getPlatformProxy } from "wrangler";
 import * as game from "../src/lib/game";
 import { pollBoard, pollHost, pollPlay } from "../src/lib/queries";
@@ -392,7 +394,7 @@ async function main() {
   const finalResult = await pollBoard(db);
   check("final round goes through RESULT with answer revealed", finalResult.run?.phase === "RESULT" && !!finalResult.revealAnswer);
   await game.returnToBoard(db, runId);
-  await expectGameError("played Final Round cannot restart", () => game.startFinalRound(db, runId));
+  await expectGameError("played final round cannot restart", () => game.startFinalRound(db, runId));
 
   const audit = await db
     .prepare(
@@ -999,6 +1001,21 @@ async function main() {
   check("a published picture arrives byte for byte", republished?.mime === "image/jpeg" && republished.bytes.length === jpeg.length && republished.bytes.every((b, i) => b === jpeg[i]));
   await deleteClueImage(db, picClue.id);
   check("a removed picture is gone", (await getClueImage(db, picClue.id)) === null);
+
+  // ---------- naming: the TV show's trademarks appear nowhere in the repo ----------
+  // Spelled in pieces so this file passes its own check. Two exceptions: the README's
+  // quoted non-affiliation notice, and the Worker and database names in wrangler.jsonc,
+  // which have to match the Cloudflare resources that already exist.
+  const banned = new RegExp(["jeo" + "pardy", "daily" + "[ _-]?" + "double"].join("|"), "i");
+  const named = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" })
+    .split("\0")
+    .filter((file) => file && !/\.(png|ico|jpe?g|webp)$/.test(file))
+    .flatMap((file) => readFileSync(file, "utf8").split("\n").map((line, i) => ({ file, line, at: `${file}:${i + 1}` })))
+    .filter(({ line }) => banned.test(line))
+    .filter(({ file, line }) => !(file === "README.md" && line.startsWith("> ")))
+    .filter(({ file, line }) => !(file === "wrangler.jsonc" && /^\s*"(name|database_name)":/.test(line)))
+    .map(({ at }) => at);
+  check("no file names the TV show or its round names", named.length === 0, named.slice(0, 10));
 
   // ---------- auth: post-sign-in redirects stay on this site ----------
   const offsite = ["//evil.example", "/\\evil.example", "/.//evil.example/x", "/%2e//evil.example", "/x/..//evil.example", "/./\\evil.example", "https://evil.example/", "javascript:alert(1)"];
