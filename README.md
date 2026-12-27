@@ -5,6 +5,11 @@ answers on their own phone, and one person hosts. No buzzers: every player
 answers every clue, and the host rules on close-enough answers. New quizzes are
 written by Claude in a built-in Studio.
 
+https://github.com/user-attachments/assets/78b44ff1-0fb1-4f78-8423-f69c1f6c0355
+
+*One clue from start to finish, in 43 seconds (no sound): the TV, two phones and
+the host's laptop.*
+
 - **TV** (`/board`): the clue board, questions, reveals, and a podium at the end
 - **Phones** (`/play`): scan the QR code on the TV, pick a name, wager, type answers, see your score
 - **Host** (`/host`): pick clues, lock answers, judge, adjust scores, run the night
